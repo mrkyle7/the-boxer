@@ -401,3 +401,12 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .adv-menu-actions .btn { width: 100%; flex: 0 0 auto; }
 .adv-continue { margin-top: 10px; padding: 10px; border: 1px solid #3f7d36; border-radius: 8px; background: rgba(35, 71, 31, 0.35); }
 .adv-continue p { margin: 0 0 8px; font-weight: 600; }
+
+.board-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+.board-tabs button {
+  font: inherit; font-weight: 700; font-size: 13px; color: var(--muted); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 2px; cursor: pointer;
+}
+.board-tabs button.on { color: var(--text); background: #1d3a57; border-color: #4d8cc4; }
+.board-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.board .who .each { color: var(--text); opacity: 0.8; }

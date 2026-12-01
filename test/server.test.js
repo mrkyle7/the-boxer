@@ -420,6 +420,38 @@ test('an adventure that ends goes on the leaderboard, for everyone to see', asyn
     const after = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard`)).json();
     assert.strictEqual(after.scores.length, 1);
     assert.strictEqual(after.scores[0].score, 4321);
+    // That was a solo game: the two-player board is still empty.
+    const pairs = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=2`)).json();
+    assert.strictEqual(pairs.players, 2);
+    assert.deepStrictEqual(pairs.scores, []);
+  });
+});
+
+test('a team game goes on its own board, with each player\'s score', async () => {
+  await withServer(async (port, connect) => {
+    const a = await connect();
+    const b = await connect();
+    a.send({ t: 'hello', name: 'Ann' });
+    a.send({ t: 'adventure', level: 0 });
+    const room = await a.next((m) => m.t === 'room');
+    b.send({ t: 'hello', name: 'Bob' });
+    b.send({ t: 'join', code: room.code });
+    await a.next((m) => m.t === 'room' && m.players.length === 2);
+    a.send({ t: 'start' });
+    await a.next((m) => m.t === 'start' && m.mode === 'adventure');
+    const r = [...rooms.values()].find((x) => x.kind === 'adventure' && x.game);
+    r.game.score = 1000;
+    r.game.players[0].stats.score = 700;
+    r.game.players[1].stats.score = 250;
+    r.game.over = true;
+    const lb = await b.next((m) => m.t === 'leaderboard');
+    assert.strictEqual(lb.players, 2);
+    assert.strictEqual(lb.rank, 1);
+    assert.deepStrictEqual(lb.top[0].players, [{ name: 'Ann', score: 700 }, { name: 'Bob', score: 250 }]);
+    const pairs = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=2`)).json();
+    assert.strictEqual(pairs.scores[0].name, 'Ann & Bob');
+    const solo = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard`)).json();
+    assert.deepStrictEqual(solo.scores, []);
   });
 });
 

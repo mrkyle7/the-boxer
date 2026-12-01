@@ -26,7 +26,7 @@ const os = require('os');
 const path = require('path');
 const { createGcs } = require('./gcs.js');
 
-const KEEP = 100; // how many scores the board holds
+const KEEP = 100; // how many scores each board holds (one board per size of team)
 const CACHE_MS = 15 * 1000; // how long a read from the bucket is trusted
 
 /** Best first; equal scores, whoever got there first. */
@@ -46,20 +46,35 @@ function cleanEntry(e) {
     won: !!e.won,
     secrets: Math.max(0, Math.floor(Number(e.secrets) || 0)),
     at: e.at || new Date().toISOString(),
+    // Played together: each player's own score (their share of the team's).
+    ...(team.length > 1 && Array.isArray(e.players) ? {
+      players: e.players.slice(0, team.length).map((p, k) => ({
+        name: String((p && p.name) || team[k] || 'Boxer').slice(0, 16),
+        score: Math.max(0, Math.floor(Number(p && p.score) || 0)),
+      })),
+    } : {}),
   };
 }
 
-/** Puts an entry on the board; says where it came (1 = top, 0 = not on it). */
+/** How many played: which board a score is on. */
+const boardOf = (e) => (Array.isArray(e.team) ? e.team.length : 1) || 1;
+
+/**
+ * Puts an entry on its board (the one for teams its size, which keeps its
+ * best KEEP); says where it came on that board (1 = top, 0 = not on it).
+ */
 function insert(list, entry) {
-  const next = sortScores([...list, entry]).slice(0, KEEP);
-  return { list: next, rank: next.indexOf(entry) + 1 };
+  const board = boardOf(entry);
+  const mine = sortScores([...list.filter((e) => boardOf(e) === board), entry]).slice(0, KEEP);
+  const next = sortScores([...list.filter((e) => boardOf(e) !== board), ...mine]);
+  return { list: next, rank: mine.indexOf(entry) + 1 };
 }
 
 function fileStore(file) {
   let list = [];
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (Array.isArray(data)) list = sortScores(data).slice(0, KEEP);
+    if (Array.isArray(data)) list = sortScores(data);
   } catch { /* no board yet */ }
   let saving = Promise.resolve();
   return {
@@ -87,7 +102,7 @@ function bucketStore(bucket, object, fetchImpl) {
   async function load() {
     const got = await gcs.get(object);
     if (!got) return { list: [], generation: 0 };
-    return { list: Array.isArray(got.data) ? sortScores(got.data).slice(0, KEEP) : [], generation: got.generation };
+    return { list: Array.isArray(got.data) ? sortScores(got.data) : [], generation: got.generation };
   }
 
   return {
@@ -119,17 +134,19 @@ function createScores({
   const store = bucket ? bucketStore(bucket, object, fetchImpl) : fileStore(file);
   return {
     where: bucket ? `gs://${bucket}/${object}` : file,
-    async top(n = 10) {
-      return (await store.read()).slice(0, n);
+    /** The best n on the board for teams of `players` (1: on your own). */
+    async top(n = 10, players = 1) {
+      return (await store.read()).filter((e) => boardOf(e) === players).slice(0, n);
     },
-    /** Saves a game's score. Nothing scored, nothing saved. */
+    /** Saves a game's score on its board. Nothing scored, nothing saved. */
     async add(raw, n = 10) {
       const entry = cleanEntry(raw);
-      if (entry.score <= 0) return { rank: 0, top: await this.top(n) };
+      const board = boardOf(entry);
+      if (entry.score <= 0) return { rank: 0, top: await this.top(n, board) };
       const rank = await store.add(entry);
-      return { rank, top: await this.top(n) };
+      return { rank, top: await this.top(n, board) };
     },
   };
 }
 
-module.exports = { createScores, sortScores, cleanEntry, KEEP };
+module.exports = { createScores, sortScores, cleanEntry, boardOf, KEEP };

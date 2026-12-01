@@ -12,11 +12,34 @@ const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boxer-sco
 test('scores go on the board best first, and it says where you came', async () => {
   const s = createScores({ file: tmpFile() });
   assert.strictEqual((await s.add({ team: ['Ann'], score: 500, level: 2 })).rank, 1);
-  assert.strictEqual((await s.add({ team: ['Bob', 'Cy'], score: 900, level: 3, won: false })).rank, 1);
+  assert.strictEqual((await s.add({ team: ['Bob'], score: 900, level: 3 })).rank, 1);
   const r = await s.add({ team: ['Dee'], score: 700, level: 2 });
   assert.strictEqual(r.rank, 2);
   assert.deepStrictEqual(r.top.map((e) => e.score), [900, 700, 500]);
-  assert.strictEqual(r.top[0].name, 'Bob & Cy');
+});
+
+test('one board for each size of team: solo, 2, 3 and 4 players', async () => {
+  const s = createScores({ file: tmpFile() });
+  await s.add({ team: ['Ann'], score: 500 });
+  const pair = await s.add({ team: ['Bob', 'Cy'], score: 900, players: [{ name: 'Bob', score: 600 }, { name: 'Cy', score: 300 }] });
+  assert.strictEqual(pair.rank, 1, 'top of the two-player board');
+  assert.deepStrictEqual(pair.top.map((e) => e.name), ['Bob & Cy']);
+  await s.add({ team: ['D', 'E', 'F'], score: 100 });
+  assert.deepStrictEqual((await s.top(10, 1)).map((e) => e.name), ['Ann'], 'solo board: only solo games');
+  assert.deepStrictEqual((await s.top(10, 2)).map((e) => e.name), ['Bob & Cy']);
+  assert.deepStrictEqual((await s.top(10, 3)).map((e) => e.name), ['D & E & F']);
+  assert.deepStrictEqual(await s.top(10, 4), []);
+  // Each player's own score goes with a team's.
+  assert.deepStrictEqual((await s.top(1, 2))[0].players, [{ name: 'Bob', score: 600 }, { name: 'Cy', score: 300 }]);
+  assert.strictEqual((await s.top(1, 1))[0].players, undefined, 'not for a solo game');
+});
+
+test('each board keeps its own best, without crowding out the others', async () => {
+  const s = createScores({ file: tmpFile() });
+  for (let k = 1; k <= KEEP + 3; k++) await s.add({ team: ['A', 'B'], score: 1000 + k });
+  await s.add({ team: ['Solo'], score: 5 });
+  assert.strictEqual((await s.top(KEEP + 10, 2)).length, KEEP);
+  assert.deepStrictEqual((await s.top(5, 1)).map((e) => e.name), ['Solo'], 'a low solo score still tops the solo board');
 });
 
 test('nothing scored, nothing saved', async () => {

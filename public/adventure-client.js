@@ -410,6 +410,7 @@
       head.append(th);
     });
     const rows = [
+      ...(ps.length > 1 ? [['Score', (p) => (p.stats.score || 0).toLocaleString()]] : []),
       ['Creatures knocked out', (p) => p.stats.kos],
       ['Coins', (p) => p.stats.coins],
       ['Damage dealt', (p) => p.stats.damage],
@@ -453,6 +454,13 @@
       how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
         + (e.from > 1 ? ` (from level ${e.from})` : '');
       who.append(how);
+      // Played together: each player's own score.
+      if (Array.isArray(e.players) && e.players.length > 1) {
+        const each = document.createElement('small');
+        each.className = 'each';
+        each.textContent = e.players.map((p) => `${p.name} ${Number(p.score).toLocaleString()}`).join(' \u00B7 ');
+        who.append(each);
+      }
       const pts = document.createElement('span');
       pts.className = 'pts';
       pts.textContent = e.score.toLocaleString();
@@ -465,20 +473,22 @@
   function showRank(msg) {
     const rank = $('adv-rank');
     rank.hidden = false;
-    rank.textContent = msg.rank === 1 ? 'Top of the leaderboard!'
-      : msg.rank ? `Number ${msg.rank} on the leaderboard!`
-        : 'Not on the leaderboard this time.';
-    const board = $('adv-board');
-    fillBoard(board, msg.top.slice(0, 5), msg.rank);
-    board.hidden = false;
+    const board = msg.players > 1 ? `${msg.players}-player leaderboard` : 'solo leaderboard';
+    rank.textContent = msg.rank === 1 ? `Top of the ${board}!`
+      : msg.rank ? `Number ${msg.rank} on the ${board}!`
+        : `Not on the ${board} this time.`;
+    const list = $('adv-board');
+    fillBoard(list, msg.top.slice(0, 5), msg.rank);
+    list.hidden = false;
   }
 
-  /** The lobby's leaderboard: fetched when the page opens, and fresh whenever it's opened. */
+  /** The lobby's leaderboard (one board for each size of team): fetched when the page opens, and fresh whenever it's opened. */
+  let boardPlayers = 1;
   async function loadBoard() {
     const list = $('leaderboard-list');
     if (!list) return;
     try {
-      const res = await fetch('/api/leaderboard', { cache: 'no-store' });
+      const res = await fetch(`/api/leaderboard?players=${boardPlayers}`, { cache: 'no-store' });
       const data = await res.json();
       fillBoard(list, (data.scores || []).slice(0, 10));
     } catch {
@@ -491,6 +501,15 @@
   }
   if ($('leaderboard')) {
     $('leaderboard').addEventListener('toggle', () => { if ($('leaderboard').open) loadBoard(); });
+    document.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
+      boardPlayers = Number(b.dataset.board);
+      document.querySelectorAll('[data-board]').forEach((t) => {
+        const on = t === b;
+        t.classList.toggle('on', on);
+        t.setAttribute('aria-selected', String(on));
+      });
+      loadBoard();
+    }));
     loadBoard();
   }
 

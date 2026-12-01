@@ -965,7 +965,7 @@
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
       typed: '', typing: '', superUsed: false, invincible: 0,
-      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0 },
+      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0 }, // score: their own share of the team's
       ...noPowers(),
     };
   }
@@ -1009,6 +1009,8 @@
       g.golden = (Array.isArray(r.golden) ? r.golden : []).filter((k) => Number.isInteger(k) && k >= 0 && k < LEVELS.length);
       g.secrets = Math.max(0, Math.floor(Number(r.secrets) || 0));
       g.from = Math.max(0, Math.min(LEVELS.length - 1, Math.floor(Number(r.from) || 0)));
+      // Whoever saved it (the first player) has their own score back.
+      g.players[0].stats.score = Math.max(0, Math.min(g.score, Math.floor(Number(r.mine) || 0)));
       if (g.golden.length === LEVELS.length) for (const p of g.players) p.gold = true;
     }
     const start = Math.max(0, Math.min(LEVELS.length - 1, (opts.resume ? opts.resume.level : opts.level) | 0));
@@ -1021,9 +1023,10 @@
    * What a save keeps: where the team was at the start of this level (a
    * save point is a level's start, so carrying on means playing it again).
    */
-  function progress(g) {
+  function progress(g, seat = 0) {
     const c = g.checkpoint;
-    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, from: g.from };
+    // `mine`: the saver's own part of the score, so carrying on keeps it.
+    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, from: g.from, mine: (c.mine && c.mine[seat]) || 0 };
   }
 
   /** Sets up a level: everyone in at the start, back on their feet. */
@@ -1031,7 +1034,7 @@
     g.level = level;
     g.L = LEVELS[level];
     // The save point: how things stood as this level began.
-    g.checkpoint = { level, score: g.score, lives: g.lives, golden: g.golden.slice(), secrets: g.secrets };
+    g.checkpoint = { level, score: g.score, lives: g.lives, golden: g.golden.slice(), secrets: g.secrets, mine: g.players.map((p) => p.stats.score) };
     g.phase = 'ready';
     g.phaseT = 0;
     g.camX = 0;
@@ -2605,7 +2608,7 @@
       e.state = 'dead';
       e.t = 0;
       g.score += CREATURES[e.type].score;
-      if (p) p.stats.kos++;
+      if (p) { p.stats.kos++; p.stats.score += CREATURES[e.type].score; }
       g.events.push({ type: 'down', x: e.x, y: e.y, kind: e.type, score: CREATURES[e.type].score });
       if (boss) bossDown(g, e);
       else {
@@ -2779,6 +2782,7 @@
     if (pk.type === 'coin') {
       g.score += COIN_SCORE;
       p.stats.coins++;
+      p.stats.score += COIN_SCORE;
     } else if (pk.type === 'heart') {
       p.hp = Math.min(MAX_HP, p.hp + HEART_HEAL);
     } else if (pk.type === 'golden') {
