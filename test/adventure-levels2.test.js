@@ -212,7 +212,7 @@ test('a save point is the start of the level you are on: carrying on plays it ag
   g.lives = 1;
   g.secrets = 4;
   const save = A.progress(g);
-  assert.deepStrictEqual(save, { level: 2, score: 1500, lives: A.LIVES_EACH, golden: [0], secrets: 0, from: 1 });
+  assert.deepStrictEqual(save, { level: 2, score: 1500, lives: A.LIVES_EACH, golden: [0], secrets: 0, from: 1, mine: 0 });
   // Carrying on, alone or with a friend.
   const back = A.createGame(['A'], { resume: save });
   assert.strictEqual(back.level, 2);
@@ -232,4 +232,29 @@ test('a save can carry every golden glove (gold for everyone) and never sets imp
   assert.strictEqual(g.lives, 1);
   assert.deepStrictEqual(g.golden, all);
   assert.ok(g.players[0].gold);
+});
+
+test("each player's own score: coins and knockouts count for whoever got them", () => {
+  const g = A.createGame(['A', 'B'], { level: 0 });
+  run(g, A.READY_TICKS + 1);
+  g.nextSpawn = g.L.spawns.length;
+  g.enemies = [];
+  const e = A.spawnEnemy(g, { type: 'slime', x: 600 });
+  A.hurtEnemy(g, e, 999, 1, 0, 1); // B knocks it out
+  assert.strictEqual(g.players[1].stats.score, A.CREATURES.slime.score);
+  assert.strictEqual(g.players[0].stats.score, 0);
+  assert.strictEqual(g.score, A.CREATURES.slime.score, 'and the team has it too');
+});
+
+test('a save keeps the saver\'s own score, and carrying on gives it back', () => {
+  const g = A.createGame(['A', 'B'], { level: 0 });
+  run(g, A.READY_TICKS + 1);
+  g.score = 900;
+  g.players[0].stats.score = 300;
+  g.players[1].stats.score = 600;
+  A.loadLevel(g, 1); // the save point: level 2's start
+  assert.strictEqual(A.progress(g, 1).mine, 600);
+  const back = A.createGame(['B'], { resume: A.progress(g, 1) });
+  assert.strictEqual(back.players[0].stats.score, 600);
+  assert.strictEqual(back.score, 900);
 });

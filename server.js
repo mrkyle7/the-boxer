@@ -178,6 +178,8 @@ function recordScore(room) {
   if (!scores || !g) return;
   const entry = {
     team: g.players.map((p) => p.name),
+    // Each player's own score too, when they played together.
+    players: g.players.map((p) => ({ name: p.name, score: p.stats.score })),
     score: g.score,
     level: g.level + 1,
     from: (g.from || 0) + 1,
@@ -186,7 +188,7 @@ function recordScore(room) {
   };
   const fighters = room.fighters.slice();
   scores.add(entry).then(({ rank, top }) => {
-    for (const p of fighters) send(p, { t: 'leaderboard', rank, top });
+    for (const p of fighters) send(p, { t: 'leaderboard', rank, top, players: entry.team.length });
   }, (err) => console.error('Leaderboard:', err.message));
 }
 
@@ -359,7 +361,7 @@ const handlers = {
     const room = ws.room;
     if (!room || !adventure(room) || !fighting(room)) return;
     const key = playerKey(ws.account, ws.guest);
-    const save = Adventure.progress(room.game);
+    const save = Adventure.progress(room.game, room.fighters.indexOf(ws));
     leaveRoom(ws);
     if (!key) return send(ws, { t: 'saved', ok: false });
     saves.put(key, save).then(
@@ -454,10 +456,13 @@ async function serveMe(auth, req, res) {
 }
 
 /** The leaderboard, for anyone to see. */
-async function serveLeaderboard(res) {
-  const top = await scores.top(20);
+async function serveLeaderboard(req, res) {
+  // One board for each size of team: ?players=1 (on your own, the default) to 4.
+  const n = Math.floor(Number(new URL(req.url, 'http://x').searchParams.get('players'))) || 1;
+  const players = Math.max(1, Math.min(MAX_PLAYERS, n));
+  const top = await scores.top(20, players);
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify({ scores: top }));
+  res.end(JSON.stringify({ players, scores: top }));
 }
 
 function createServer({ auth = createAuth(), scores: board = createScores(), saves: store = createSaves() } = {}) {
@@ -470,7 +475,7 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
       return;
     }
     if (route === '/api/leaderboard') {
-      serveLeaderboard(res).catch(() => res.writeHead(500).end());
+      serveLeaderboard(req, res).catch(() => res.writeHead(500).end());
       return;
     }
     serveStatic(req, res);
