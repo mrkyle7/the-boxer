@@ -392,9 +392,12 @@
   function showResult(won) {
     if (!snap) return;
     $('adv-result-title').textContent = won ? 'Champions!' : 'Game over';
+    // On your own, your score; together, each player's is in the table below.
+    const team = snap.players.length > 1;
+    const yours = team ? '' : ` \u00B7 Score ${(snap.players[0].stats.score || 0).toLocaleString()}`;
     $('adv-score').textContent = won
-      ? `All ${A.LEVELS.length} bosses down \u00B7 Score ${snap.score}`
-      : `Reached level ${snap.level + 1}: ${A.LEVELS[snap.level].name} \u00B7 Score ${snap.score}`;
+      ? `All ${A.LEVELS.length} bosses down${yours}`
+      : `Reached level ${snap.level + 1}: ${A.LEVELS[snap.level].name}${yours}`;
     // Secrets only get a mention once you've found some.
     if (snap.secrets || snap.golden) {
       $('adv-score').textContent += ` \u00B7 Secrets ${snap.secrets}${snap.golden ? ` \u00B7 Golden gloves ${snap.golden}/${A.LEVELS.length}` : ''}`;
@@ -454,12 +457,12 @@
       how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
         + (e.from > 1 ? ` (from level ${e.from})` : '');
       who.append(how);
-      // Played together: each player's own score.
-      if (Array.isArray(e.players) && e.players.length > 1) {
-        const each = document.createElement('small');
-        each.className = 'each';
-        each.textContent = e.players.map((p) => `${p.name} ${Number(p.score).toLocaleString()}`).join(' \u00B7 ');
-        who.append(each);
+      // Played together: who with (the score is this player's own).
+      if (Array.isArray(e.with) && e.with.length) {
+        const mates = document.createElement('small');
+        mates.className = 'each';
+        mates.textContent = `with ${art().listNames(e.with)}`;
+        who.append(mates);
       }
       const pts = document.createElement('span');
       pts.className = 'pts';
@@ -469,13 +472,13 @@
     });
   }
 
-  /** The end of an adventure: where the team came. */
+  /** The end of an adventure: where you came (with your own score). */
   function showRank(msg) {
     const rank = $('adv-rank');
     rank.hidden = false;
     const board = msg.players > 1 ? `${msg.players}-player leaderboard` : 'solo leaderboard';
-    rank.textContent = msg.rank === 1 ? `Top of the ${board}!`
-      : msg.rank ? `Number ${msg.rank} on the ${board}!`
+    rank.textContent = msg.rank === 1 ? `You're top of the ${board}!`
+      : msg.rank ? `You're number ${msg.rank} on the ${board}!`
         : `Not on the ${board} this time.`;
     const list = $('adv-board');
     fillBoard(list, msg.top.slice(0, 5), msg.rank);

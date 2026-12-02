@@ -18,8 +18,9 @@
 //     server is replaced.
 //
 //   const scores = createScores();
-//   await scores.top(10)                      // [{ name, team, score, ... }]
-//   await scores.add({ team: ['Ann'], ... })  // -> { rank, top } (rank 0 = didn't make it)
+//   await scores.top(10, players)             // [{ name, score, players, with, ... }]
+//   await scores.add([{ name: 'Ann', score, players: 2, with: ['Bob'] }, ...])
+//                                             // -> { ranks, top } (rank 0 = didn't make it)
 
 const fs = require('fs');
 const os = require('os');
@@ -34,40 +35,43 @@ function sortScores(list) {
   return list.sort((a, b) => b.score - a.score || String(a.at).localeCompare(String(b.at)));
 }
 
-/** Tidies an entry: only what the board shows, nothing too long. */
+/**
+ * Tidies an entry: one player's own score, and what the board shows with it.
+ * `players` is how many played (which board it's on); `with`, who else.
+ */
 function cleanEntry(e) {
-  const team = (Array.isArray(e.team) ? e.team : [e.name]).map((n) => String(n || 'Boxer').slice(0, 16)).slice(0, 4);
+  const players = Math.max(1, Math.min(4, Math.floor(Number(e.players) || 1)));
   return {
-    name: team.join(' & '),
-    team,
+    name: String(e.name || 'Boxer').slice(0, 16),
     score: Math.max(0, Math.floor(Number(e.score) || 0)),
+    players,
+    ...(players > 1 ? { with: (Array.isArray(e.with) ? e.with : []).slice(0, players - 1).map((n) => String(n || 'Boxer').slice(0, 16)) } : {}),
     level: Math.max(1, Math.floor(Number(e.level) || 1)), // the level they got to
     from: Math.max(1, Math.floor(Number(e.from) || 1)), // the level they started on
     won: !!e.won,
-    secrets: Math.max(0, Math.floor(Number(e.secrets) || 0)),
     at: e.at || new Date().toISOString(),
-    // Played together: each player's own score (their share of the team's).
-    ...(team.length > 1 && Array.isArray(e.players) ? {
-      players: e.players.slice(0, team.length).map((p, k) => ({
-        name: String((p && p.name) || team[k] || 'Boxer').slice(0, 16),
-        score: Math.max(0, Math.floor(Number(p && p.score) || 0)),
-      })),
-    } : {}),
   };
 }
 
-/** How many played: which board a score is on. */
-const boardOf = (e) => (Array.isArray(e.team) ? e.team.length : 1) || 1;
+/** How many played: which board a score is on. (Early entries say it with a team list.) */
+const boardOf = (e) => (typeof e.players === 'number' ? e.players : Array.isArray(e.team) ? e.team.length : 1) || 1;
+/** Early boards had a few team scores (a team's total): the boards are players' own scores now. */
+const teamScore = (e) => typeof e.players !== 'number' && Array.isArray(e.team) && e.team.length > 1;
 
 /**
- * Puts an entry on its board (the one for teams its size, which keeps its
- * best KEEP); says where it came on that board (1 = top, 0 = not on it).
+ * Puts entries on their boards (each board keeps its best KEEP); says where
+ * each came on its board (1 = top, 0 = not on it).
  */
-function insert(list, entry) {
-  const board = boardOf(entry);
-  const mine = sortScores([...list.filter((e) => boardOf(e) === board), entry]).slice(0, KEEP);
-  const next = sortScores([...list.filter((e) => boardOf(e) !== board), ...mine]);
-  return { list: next, rank: mine.indexOf(entry) + 1 };
+function insert(list, entries) {
+  let next = list.filter((e) => !teamScore(e));
+  for (const entry of entries) {
+    const board = boardOf(entry);
+    const mine = sortScores([...next.filter((e) => boardOf(e) === board), entry]).slice(0, KEEP);
+    next = [...next.filter((e) => boardOf(e) !== board), ...mine];
+  }
+  next = sortScores(next);
+  const ranks = entries.map((entry) => next.filter((e) => boardOf(e) === boardOf(entry)).indexOf(entry) + 1);
+  return { list: next, ranks };
 }
 
 function fileStore(file) {
@@ -79,8 +83,8 @@ function fileStore(file) {
   let saving = Promise.resolve();
   return {
     async read() { return list; },
-    async add(entry) {
-      const out = insert(list, entry);
+    async add(entries) {
+      const out = insert(list, entries);
       list = out.list;
       // One write at a time, to a temporary file and then into place.
       saving = saving.then(async () => {
@@ -90,7 +94,7 @@ function fileStore(file) {
         await fs.promises.rename(tmp, file);
       }).catch((err) => console.error('Could not save the leaderboard:', err.message));
       await saving;
-      return out.rank;
+      return out.ranks;
     },
   };
 }
@@ -110,13 +114,13 @@ function bucketStore(bucket, object, fetchImpl) {
       if (!cache || Date.now() - cache.at > CACHE_MS) cache = { list: (await load()).list, at: Date.now() };
       return cache.list;
     },
-    async add(entry) {
+    async add(entries) {
       for (let attempt = 0; attempt < 5; attempt++) {
         const now = await load();
-        const out = insert(now.list, entry);
+        const out = insert(now.list, entries);
         if (await gcs.put(object, out.list, now.generation)) {
           cache = { list: out.list, at: Date.now() };
-          return out.rank;
+          return out.ranks;
         }
         // Someone else saved first: read theirs and try again.
       }
@@ -134,17 +138,21 @@ function createScores({
   const store = bucket ? bucketStore(bucket, object, fetchImpl) : fileStore(file);
   return {
     where: bucket ? `gs://${bucket}/${object}` : file,
-    /** The best n on the board for teams of `players` (1: on your own). */
+    /** The best n on the board for games of `players` players (1: on your own). */
     async top(n = 10, players = 1) {
-      return (await store.read()).filter((e) => boardOf(e) === players).slice(0, n);
+      return (await store.read()).filter((e) => !teamScore(e) && boardOf(e) === players).slice(0, n);
     },
-    /** Saves a game's score on its board. Nothing scored, nothing saved. */
+    /**
+     * Saves a game's scores: one entry per player (all on the same board).
+     * Nothing scored, nothing saved. Says where each came, and that board's top n.
+     */
     async add(raw, n = 10) {
-      const entry = cleanEntry(raw);
-      const board = boardOf(entry);
-      if (entry.score <= 0) return { rank: 0, top: await this.top(n, board) };
-      const rank = await store.add(entry);
-      return { rank, top: await this.top(n, board) };
+      const entries = (Array.isArray(raw) ? raw : [raw]).map(cleanEntry);
+      const board = entries.length ? boardOf(entries[0]) : 1;
+      const scoring = entries.filter((e) => e.score > 0);
+      const saved = scoring.length ? await store.add(scoring) : [];
+      const ranks = entries.map((e) => { const k = scoring.indexOf(e); return k >= 0 ? saved[k] : 0; });
+      return { ranks, top: await this.top(n, board) };
     },
   };
 }

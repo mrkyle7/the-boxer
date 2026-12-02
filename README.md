@@ -35,7 +35,7 @@ Press `Esc` (or the ❚❚ button) for the menu: **Save & quit**, **Quit without
 
 ### Leaderboard
 
-When an adventure ends, win or lose, the team's score goes on the **adventure leaderboard**, and you see where you came. There's a board for each size of team (solo, 2, 3 and 4 players), so teams are ranked against teams their size, and a team's entry shows each player's own score too (the coins they picked up and the creatures they knocked out). Anyone can look at the best scores from the lobby ("Adventure leaderboard"); `GET /api/leaderboard?players=N` gives a board's top 20.
+When an adventure ends, win or lose, every player's own score goes on the **adventure leaderboard**: the coins they picked up and the creatures they knocked out. There's a board for each number of players (solo, 2, 3 and 4), so you're ranked against people who played in a game that size; an entry says who you played with. Anyone can look at the boards from the lobby ("Adventure leaderboard"); `GET /api/leaderboard?players=N` gives a board's top 20.
 
 The board lives in a Google Cloud Storage bucket when the server has `SCORES_BUCKET` set (and `SCORES_OBJECT`, default `adventure-leaderboard.json`), so every server shares it and it survives deploys; the server's service account needs to read and write objects in it. Without a bucket it's a file on the server's disk (`SCORES_FILE`, default in the temp folder): fine for running it yourself, but on Cloud Run it starts again whenever the server does.
 

@@ -410,6 +410,7 @@ test('an adventure that ends goes on the leaderboard, for everyone to see', asyn
     // Reach in and end the game, with a score.
     const room = [...rooms.values()].find((r) => r.kind === 'adventure');
     room.game.score = 4321;
+    room.game.players[0].stats.score = 4321;
     room.game.over = true;
     await a.next((m) => m.t === 'adventureOver');
     const lb = await a.next((m) => m.t === 'leaderboard');
@@ -417,6 +418,7 @@ test('an adventure that ends goes on the leaderboard, for everyone to see', asyn
     assert.strictEqual(lb.top[0].name, 'Ann');
     assert.strictEqual(lb.top[0].score, 4321);
     assert.strictEqual(lb.top[0].from, 3);
+    assert.strictEqual(lb.top[0].players, 1);
     const after = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard`)).json();
     assert.strictEqual(after.scores.length, 1);
     assert.strictEqual(after.scores[0].score, 4321);
@@ -427,7 +429,7 @@ test('an adventure that ends goes on the leaderboard, for everyone to see', asyn
   });
 });
 
-test('a team game goes on its own board, with each player\'s score', async () => {
+test('a game together: each player goes on the board for that size, with their own score', async () => {
   await withServer(async (port, connect) => {
     const a = await connect();
     const b = await connect();
@@ -444,12 +446,15 @@ test('a team game goes on its own board, with each player\'s score', async () =>
     r.game.players[0].stats.score = 700;
     r.game.players[1].stats.score = 250;
     r.game.over = true;
+    // Each player hears where they came, with their own score.
+    const la = await a.next((m) => m.t === 'leaderboard');
     const lb = await b.next((m) => m.t === 'leaderboard');
     assert.strictEqual(lb.players, 2);
-    assert.strictEqual(lb.rank, 1);
-    assert.deepStrictEqual(lb.top[0].players, [{ name: 'Ann', score: 700 }, { name: 'Bob', score: 250 }]);
+    assert.strictEqual(la.rank, 1);
+    assert.strictEqual(lb.rank, 2);
+    assert.deepStrictEqual(lb.top.map((e) => [e.name, e.score, e.with]), [['Ann', 700, ['Bob']], ['Bob', 250, ['Ann']]]);
     const pairs = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=2`)).json();
-    assert.strictEqual(pairs.scores[0].name, 'Ann & Bob');
+    assert.deepStrictEqual(pairs.scores.map((e) => e.name), ['Ann', 'Bob']);
     const solo = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard`)).json();
     assert.deepStrictEqual(solo.scores, []);
   });
