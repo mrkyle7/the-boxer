@@ -176,19 +176,21 @@ function startAdventure(room) {
 function recordScore(room) {
   const g = room.game;
   if (!scores || !g) return;
-  const entry = {
-    team: g.players.map((p) => p.name),
-    // Each player's own score too, when they played together.
-    players: g.players.map((p) => ({ name: p.name, score: p.stats.score })),
-    score: g.score,
+  // One entry per player: their own score, on the board for games this size.
+  const players = g.players.length;
+  const entries = g.players.map((p) => ({
+    name: p.name,
+    score: p.stats.score,
+    players,
+    with: g.players.filter((q) => q !== p).map((q) => q.name),
     level: g.level + 1,
     from: (g.from || 0) + 1,
     won: !!g.won,
-    secrets: g.secrets,
-  };
+  }));
   const fighters = room.fighters.slice();
-  scores.add(entry).then(({ rank, top }) => {
-    for (const p of fighters) send(p, { t: 'leaderboard', rank, top, players: entry.team.length });
+  scores.add(entries).then(({ ranks, top }) => {
+    // Each player hears where they came (their seat is their entry).
+    fighters.forEach((p, i) => { if (p) send(p, { t: 'leaderboard', rank: ranks[i] || 0, top, players }); });
   }, (err) => console.error('Leaderboard:', err.message));
 }
 
