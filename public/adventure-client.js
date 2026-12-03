@@ -685,8 +685,9 @@
     const hold = KEY_HOLD[e.code];
     if (hold) {
       e.preventDefault();
-      if (hold === 'jump' && !e.repeat) art().send({ t: 'action', a: 'jump' });
+      // Held first, then the press, so the server sees them in that order.
       setHold(hold, true);
+      if (hold === 'jump' && !e.repeat) art().send({ t: 'action', a: 'jump' });
     }
     if (KEY_ACT[e.code]) {
       e.preventDefault();
@@ -757,8 +758,8 @@
       e.preventDefault();
       play('unlock');
       btn.classList.add('on');
-      if (act) art().send({ t: 'action', a: act });
       if (hold) setHold(hold, true);
+      if (act) art().send({ t: 'action', a: act });
     });
     const release = () => {
       btn.classList.remove('on');
