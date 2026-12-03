@@ -240,6 +240,10 @@
   const POISON_DAMAGE = 3;
   const POISON_EVERY = 2 * TICK_RATE;
   const SPIKY_KEEP = 0.3; // daniel: what you still take
+  // A flyer (a bee) that dives at you: miss and it's dazed for a moment; block
+  // it and it bounces off your guard, dazed for longer. Dazed, it's harmless.
+  const FLYER_TIRED = 45;
+  const FLYER_DAZED = 110;
 
   // ---- The levels ----------------------------------------------------------------
   //
@@ -2321,8 +2325,21 @@
         g.events.push({ type: 'buzz', x: e.x });
       }
     } else if (e.state === 'dive') {
-      if (e.t >= 60 || e.y >= e.ty + 30 || surfaceBelow(g.L, e.x, e.y) <= e.y + 20) { setE(e, 'hover'); e.cool = 120; }
+      // Missed: it's worn itself out, and hangs about down low for a moment.
+      if (e.t >= 60 || e.y >= e.ty + 30 || surfaceBelow(g.L, e.x, e.y) <= e.y + 20) daze(e, FLYER_TIRED);
+    } else if (e.state === 'dazed') {
+      // Dizzy: wobbling about in the air, harmless, at punching height.
+      e.vx *= 0.9;
+      const chest = Math.min(surfaceBelow(g.L, e.x, e.y), GROUND_Y + 40) - 45; // sinks to chest height
+      e.vy = e.vy * 0.85 + Math.max(-0.4, Math.min(0.4, (chest - e.y) * 0.02)) + Math.sin(e.t * 0.25) * 0.15;
+      if (e.t >= e.dazeFor) { setE(e, 'hover'); e.cool = 90; }
     }
+  }
+
+  function daze(e, ticks) {
+    setE(e, 'dazed');
+    e.dazeFor = ticks;
+    e.cool = 120;
   }
 
   // ---- The bosses -------------------------------------------------------------------
@@ -2580,9 +2597,9 @@
     const s = sizeOf(e);
     g.events.push({ type: 'hit', x: e.x, y: e.y - s.h / 2, damage, big: damage >= 15, quiet });
     if (!boss && !quiet && !e.frozen && !e.cuddled) {
-      e.vx = dir * knock * 0.8;
-      if (!CREATURES[e.type].flying) { e.vy = -3; e.onGround = false; } else e.vy = -1;
-      if (CREATURES[e.type].kind === 'flyer') { setE(e, 'hover'); e.cool = 90; }
+      e.vx = dir * knock * (e.state === 'dazed' ? 0.2 : 0.8); // dizzy: hardly moves, so you can keep punching
+      if (!CREATURES[e.type].flying) { e.vy = -3; e.onGround = false; } else e.vy = e.state === 'dazed' ? 0 : -1;
+      if (CREATURES[e.type].kind === 'flyer' && e.state !== 'dazed') { setE(e, 'hover'); e.cool = 90; }
     }
     // Mashing: too many hits too quickly, and up goes the guard.
     if (boss && !quiet && byIndex >= 0 && e.state !== 'dizzy' && e.hp > 0) {
@@ -2704,8 +2721,12 @@
         }
         // Bumping into it.
         if (stopped || !harmful(g, e)) continue;
+        const diving = c.kind === 'flyer' && e.state === 'dive';
+        if (c.kind === 'flyer' && e.state === 'dazed') continue;
         if (isBoss(e) && (e.state === 'dizzy' || e.state === 'enter' || e.state === 'rise')) continue;
-        const dir = p.x < e.x ? -1 : 1;
+        // A diving flyer pushes you the way it's going, so you block it by
+        // facing where it's coming from, even once it's right on top of you.
+        const dir = diving && Math.abs(e.vx) > 0.5 ? Math.sign(e.vx) : p.x < e.x ? -1 : 1;
         const charging = isBoss(e) && (e.state === 'charge' || e.state === 'swoop');
         const rolling = c.kind === 'roller' && e.state === 'roll';
         let damage = charging ? CHARGE_DAMAGE : c.damage;
@@ -2716,7 +2737,15 @@
           hurtEnemy(g, e, Math.ceil(damage * (1 - SPIKY_KEEP)), -dir, 8, i, true);
           damage = Math.ceil(damage * SPIKY_KEEP);
         }
+        const blocked = !charging && p.state === 'block' && p.facing === -dir;
         hurtPlayer(g, p, i, damage, dir, charging ? 14 : rolling ? 10 : 7, charging);
+        if (diving && blocked) {
+          // Boing, off your guard.
+          daze(e, FLYER_DAZED);
+          e.vx = -dir * 4;
+          e.vy = -2;
+          g.events.push({ type: 'bounce', x: e.x, y: e.y });
+        }
       }
 
       // Things flying at you.
@@ -3020,7 +3049,7 @@
     CHARGE_DAMAGE, WAVE_DAMAGE, BOULDER_DAMAGE, SHOT_DAMAGE, BLOCK_SHARE, DROP_EVERY,
     CODES, POWER_TICKS, FIST_WARN, FIST_DAMAGE, CAR_DAMAGE, RUGBY_DAMAGE, FREEZE_TICKS, PIANO_TICKS, JUGGLE_TICKS,
     SNACK_HEAL, CUDDLE_STEAL, LOVE_RADIUS, PIE_DAMAGE, POISON_DAMAGE, POISON_EVERY, STOP_TICKS, FLOOD_TICKS, CHESS, PIECES,
-    ROCK_HITS, IDLE_TICKS, GOLD_DAMAGE, ROOM_X,
+    ROCK_HITS, IDLE_TICKS, GOLD_DAMAGE, ROOM_X, FLYER_TIRED, FLYER_DAZED,
     createGame, progress, loadLevel, step, setHeld, pressAction, typeKey, cheat, removePlayer, snapshot, surfaceBelow,
     spawnEnemy, spawnBoss, hurtEnemy, hurtPlayer, attackBox, sizeOf,
   };

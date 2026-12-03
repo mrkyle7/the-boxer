@@ -117,6 +117,9 @@
         floatText(e.x, e.y - 20, String(e.damage), '#ffffff', e.big ? 28 : 22);
         play('hit', e.big ? 0.8 : 0.45);
         break;
+      case 'bounce':
+        floatText(e.x, e.y - 40, 'Dizzy!', '#ffd23f', 22);
+        break;
       case 'stomp':
         sparks(e.x, e.y, '#ffffff', 10, 4);
         floatText(e.x, e.y - 10, 'Boing!', '#9fe7ff', 24);
@@ -1772,6 +1775,13 @@
         drawStar(x + Math.cos(a) * sz.hw, top - 8 + Math.sin(a) * 5, 5, '#ffd23f');
       }
     }
+    if (e.state === 'dazed') {
+      // A dizzy flyer: stars round its head, and it's safe to punch.
+      for (let k = 0; k < 3; k++) {
+        const a = clock * 5 + (k * Math.PI * 2) / 3;
+        drawStar(x + Math.cos(a) * (sz.hw + 4), top - 10 + Math.sin(a) * 5, 5, '#ffd23f');
+      }
+    }
     if (e.cuddled > 0) {
       for (let k = 0; k < 3; k++) {
         const u = (clock + k / 3) % 1;
@@ -2273,7 +2283,7 @@
   function drawBee(e, f, clock) {
     const jitter = e.state === 'aim' ? Math.sin(clock * 80) * 2 : 0;
     ctx.translate(jitter, -14);
-    const tilt = e.state === 'dive' ? 0.5 * f : 0;
+    const tilt = e.state === 'dive' ? 0.5 * f : e.state === 'dazed' ? Math.sin(clock * 6) * 0.35 : 0;
     ctx.rotate(tilt);
     const flap = Math.sin(clock * 50) * 0.5;
     ctx.globalAlpha *= 0.75;
@@ -2402,6 +2412,7 @@
     const jitter = e.state === 'aim' ? Math.sin(clock * 80) * 2 : 0;
     ctx.translate(jitter, -14);
     if (e.state === 'dive') ctx.rotate(0.5 * f);
+    else if (e.state === 'dazed') ctx.rotate(Math.sin(clock * 6) * 0.35);
     const flap = Math.sin(clock * (kind === 'bat' ? 30 : 22));
     const body = flash ? '#ffffff' : kind === 'bat' ? '#4a3560' : kind === 'snowbird' ? '#eaf4ff' : '#d8352a';
     const wing = kind === 'bat' ? '#352448' : kind === 'snowbird' ? '#9cc8ee' : '#8a1a14';
