@@ -685,8 +685,7 @@
     const hold = KEY_HOLD[e.code];
     if (hold) {
       e.preventDefault();
-      // Held first, then the press, so the server never starts a jump it
-      // thinks you've already let go of (that cut it to a little hop).
+      // Held first, then the press, so the server sees them in that order.
       setHold(hold, true);
       if (hold === 'jump' && !e.repeat) art().send({ t: 'action', a: 'jump' });
     }

@@ -34,11 +34,7 @@
   const WALK = 4.2;
   const AIR_ACCEL = 0.6;
   const ICE_ACCEL = 0.18; // on the Frosty Peaks the ground is slippery
-  const JUMP_V = -14.5;
-  const JUMP_CUT = -6; // let go of jump early for a little hop
-  // Ticks after a jump before letting go can cut it short, so a quick tap on
-  // a phone's Jump button is still a proper jump.
-  const JUMP_HOLD_MIN = 8;
+  const JUMP_V = -16; // every jump is a big one: about 175 up
   const COYOTE = 6; // ticks after running off a ledge you can still jump
   const JUMP_BUFFER = 8; // ticks a jump pressed just before landing is kept
   const ACTION_BUFFER = 8;
@@ -310,7 +306,7 @@
       const flip = k % 2 === 1;
       const at = (x) => (flip ? x0 + VIEW_W - (x - x0) : x);
       h.ground(x0 - 200, x0 + VIEW_W + 200);
-      h.plat(at(x0 + 280) - (flip ? 150 : 0), 380 - (k % 3) * 20, 150);
+      h.plat(at(x0 + 280) - (flip ? 150 : 0), 380 - (k % 3) * 10, 150);
       h.plat(at(x0 + 520) - (flip ? 150 : 0), 290 - (k % 3) * 20, 150);
       h.coins(at(x0 + 120) - (flip ? 120 : 0), 440, 4);
       h.coins(at(x0 + 300) - (flip ? 120 : 0), 340 - (k % 3) * 20, 4);
@@ -623,10 +619,10 @@
   const desert = makeLevel({ name: 'Sandy Desert', theme: 'desert', boss: 'kangaroo' }, (L) => {
     L.ground(-200, 1300);
     L.plat(450, 380, 150);
-    L.plat(760, 300, 140);
+    L.plat(720, 300, 140);
     L.coins(240, 440, 4);
     L.coins(470, 340, 4);
-    L.coins(780, 260, 3);
+    L.coins(740, 260, 3);
     L.enemy('sandworm', 700);
     L.enemy('scorpion', 1050);
 
@@ -654,10 +650,10 @@
     L.coinArc(3640, 400, 5);
     L.ground(3800, 4850);
     L.plat(4050, 380, 130);
-    L.plat(4380, 300, 140);
-    L.plat(4620, 220, 110);
-    L.life(4675, 175);
-    L.coins(4400, 260, 4);
+    L.plat(4260, 300, 140);
+    L.plat(4500, 220, 110);
+    L.life(4555, 175);
+    L.coins(4280, 260, 4);
     L.enemy('cactus', 4000);
     L.enemy('scorpion', 4250);
     L.enemy('vulture', 4500, 240);
@@ -726,10 +722,10 @@
     L.coinArc(3490, 400, 5);
     L.ground(3650, 4800);
     L.plat(3900, 380, 130);
-    L.plat(4250, 320, 150);
-    L.plat(4550, 230, 110);
-    L.life(4605, 185);
-    L.coins(4270, 280, 4);
+    L.plat(4120, 320, 150);
+    L.plat(4370, 230, 110);
+    L.life(4425, 185);
+    L.coins(4140, 280, 4);
     L.enemy('jellyfish', 3950, 250);
     L.enemy('monkey', 4150);
     L.enemy('starfish', 4400);
@@ -766,10 +762,10 @@
   const candy = makeLevel({ name: 'Candy Land', theme: 'candy', boss: 'gingerbread' }, (L) => {
     L.ground(-200, 1350);
     L.plat(450, 370, 150);
-    L.plat(760, 290, 140);
+    L.plat(720, 290, 140);
     L.coins(240, 440, 4);
     L.coins(470, 330, 4);
-    L.coins(780, 250, 3);
+    L.coins(740, 250, 3);
     L.enemy('gummy', 700);
     L.enemy('cupcake', 1100);
 
@@ -797,10 +793,10 @@
     L.coinArc(3590, 400, 5);
     L.ground(3750, 4800);
     L.plat(4000, 380, 130);
-    L.plat(4330, 300, 140);
-    L.plat(4600, 220, 110);
-    L.life(4655, 175);
-    L.coins(4350, 260, 4);
+    L.plat(4210, 300, 140);
+    L.plat(4450, 220, 110);
+    L.life(4505, 175);
+    L.coins(4230, 260, 4);
     L.enemy('gummy', 3950);
     L.enemy('cupcake', 4200);
     L.enemy('cottoncloud', 4450, 230);
@@ -964,7 +960,7 @@
     return {
       name, x: 120, y: GROUND_Y, vx: 0, vy: 0, onGround: true,
       facing: 1, state: 'idle', move: null, t: 0, hp: MAX_HP,
-      invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, jumping: false, jumpGrace: 0,
+      invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, 
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
       typed: '', typing: '', superUsed: false, invincible: 0,
@@ -1215,8 +1211,6 @@
       } else {
         const jump = p.piece === 'knight' ? CHESS.knight.jump : 1;
         p.vy = JUMP_V * jump * (swimming && !p.onGround ? 0.6 : 1);
-        p.jumping = true;
-        p.jumpGrace = JUMP_HOLD_MIN;
         g.events.push({ type: 'jump', i });
       }
       if (p.state === 'block') setState(p, 'idle');
@@ -1224,9 +1218,6 @@
       p.coyote = 0;
       p.jumpBuf = 0;
     }
-    if (p.jumpGrace > 0) p.jumpGrace--;
-    else if (p.jumping && !h.jump && p.vy < JUMP_CUT) p.vy = JUMP_CUT;
-    if (p.vy >= 0) p.jumping = false;
 
     const speed = WALK * speedOf(g, p);
     if (p.car > 0) {
@@ -1460,7 +1451,7 @@
     // Back in near where they were, or with whoever is still going.
     Object.assign(p, noPowers(), {
       x: respawnX(g, p), y: -40, vx: 0, vy: 0, onGround: false, hp: MAX_HP, fell: false,
-      invuln: RESPAWN_INVULN, jumping: false, dropping: 0,
+      invuln: RESPAWN_INVULN, dropping: 0,
     });
     setState(p, 'idle');
     g.events.push({ type: 'respawn', i });
@@ -2706,7 +2697,6 @@
             continue;
           }
           p.vy = p.held.jump ? JUMP_V * 0.9 : STOMP_BOUNCE;
-          p.jumping = p.held.jump;
           p.y = ey0;
           g.events.push({ type: 'stomp', i, x: e.x, y: ey0 });
           if (!e.shelled) hurtEnemy(g, e, isBoss(e) ? 8 : STOMP_DAMAGE, p.x < e.x ? 1 : -1, 2, i);

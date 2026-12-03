@@ -58,19 +58,24 @@ test('the camera never leaves a teammate behind', () => {
   assert.ok(a.x <= g.camX + A.VIEW_W, 'A is held at the right edge');
 });
 
-test('jump: up and back down onto the ground; letting go early is a smaller hop', () => {
-  const high = playing();
-  A.pressAction(high, 0, 'jump');
+test('jump: up and back down onto the ground', () => {
+  const g = playing();
+  A.pressAction(g, 0, 'jump');
   let top = A.GROUND_Y;
-  run(high, 60, () => { A.setHeld(high, 0, { jump: true }); top = Math.min(top, high.players[0].y); });
-  assert.ok(A.GROUND_Y - top > 130, `jumped ${A.GROUND_Y - top}`);
-  assert.strictEqual(high.players[0].y, A.GROUND_Y);
+  run(g, 60, () => { A.setHeld(g, 0, { jump: true }); top = Math.min(top, g.players[0].y); });
+  assert.ok(A.GROUND_Y - top > 165, `jumped ${A.GROUND_Y - top}`);
+  assert.strictEqual(g.players[0].y, A.GROUND_Y);
+});
 
-  const low = playing();
-  A.pressAction(low, 0, 'jump');
-  let lowTop = A.GROUND_Y;
-  run(low, 60, () => { A.setHeld(low, 0, {}); lowTop = Math.min(lowTop, low.players[0].y); });
-  assert.ok(lowTop > top + 25, `a tap is a hop (${A.GROUND_Y - lowTop} vs ${A.GROUND_Y - top})`);
+test('every jump is a big one: a quick tap goes just as high as holding it', () => {
+  const tops = [true, false].map((hold) => {
+    const g = playing();
+    A.pressAction(g, 0, 'jump');
+    let top = A.GROUND_Y;
+    run(g, 60, (k) => { A.setHeld(g, 0, { jump: hold || k < 2 }); top = Math.min(top, g.players[0].y); });
+    return top;
+  });
+  assert.strictEqual(tops[1], tops[0]);
 });
 
 test("a jump isn't cut short by an 'input' that arrives after the press", () => {
