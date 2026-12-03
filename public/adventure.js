@@ -36,6 +36,9 @@
   const ICE_ACCEL = 0.18; // on the Frosty Peaks the ground is slippery
   const JUMP_V = -14.5;
   const JUMP_CUT = -6; // let go of jump early for a little hop
+  // Ticks after a jump before letting go can cut it short, so a quick tap on
+  // a phone's Jump button is still a proper jump.
+  const JUMP_HOLD_MIN = 8;
   const COYOTE = 6; // ticks after running off a ledge you can still jump
   const JUMP_BUFFER = 8; // ticks a jump pressed just before landing is kept
   const ACTION_BUFFER = 8;
@@ -961,7 +964,7 @@
     return {
       name, x: 120, y: GROUND_Y, vx: 0, vy: 0, onGround: true,
       facing: 1, state: 'idle', move: null, t: 0, hp: MAX_HP,
-      invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, jumping: false,
+      invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, jumping: false, jumpGrace: 0,
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
       typed: '', typing: '', superUsed: false, invincible: 0,
@@ -1095,7 +1098,8 @@
   function pressAction(g, i, a) {
     const p = g.players[i];
     if (!p) return;
-    if (a === 'jump') { p.jumpBuf = JUMP_BUFFER; return; }
+    // Pressing jump means it's held, even if the 'input' saying so is late.
+    if (a === 'jump') { p.jumpBuf = JUMP_BUFFER; p.held.jump = true; return; }
     if (a === 'punch' || a === 'kick') { p.act = a; p.actBuf = ACTION_BUFFER; }
   }
 
@@ -1212,6 +1216,7 @@
         const jump = p.piece === 'knight' ? CHESS.knight.jump : 1;
         p.vy = JUMP_V * jump * (swimming && !p.onGround ? 0.6 : 1);
         p.jumping = true;
+        p.jumpGrace = JUMP_HOLD_MIN;
         g.events.push({ type: 'jump', i });
       }
       if (p.state === 'block') setState(p, 'idle');
@@ -1219,7 +1224,8 @@
       p.coyote = 0;
       p.jumpBuf = 0;
     }
-    if (p.jumping && !h.jump && p.vy < JUMP_CUT) p.vy = JUMP_CUT;
+    if (p.jumpGrace > 0) p.jumpGrace--;
+    else if (p.jumping && !h.jump && p.vy < JUMP_CUT) p.vy = JUMP_CUT;
     if (p.vy >= 0) p.jumping = false;
 
     const speed = WALK * speedOf(g, p);

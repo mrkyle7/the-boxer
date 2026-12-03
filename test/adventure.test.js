@@ -70,7 +70,16 @@ test('jump: up and back down onto the ground; letting go early is a smaller hop'
   A.pressAction(low, 0, 'jump');
   let lowTop = A.GROUND_Y;
   run(low, 60, () => { A.setHeld(low, 0, {}); lowTop = Math.min(lowTop, low.players[0].y); });
-  assert.ok(lowTop > top + 40, 'a tap is a hop');
+  assert.ok(lowTop > top + 25, `a tap is a hop (${A.GROUND_Y - lowTop} vs ${A.GROUND_Y - top})`);
+});
+
+test("a jump isn't cut short by an 'input' that arrives after the press", () => {
+  const g = playing();
+  A.setHeld(g, 0, {});
+  A.pressAction(g, 0, 'jump');
+  let top = A.GROUND_Y;
+  run(g, 60, (k) => { if (k === 1) A.setHeld(g, 0, { jump: true }); top = Math.min(top, g.players[0].y); });
+  assert.ok(A.GROUND_Y - top > 130, `jumped ${A.GROUND_Y - top}`);
 });
 
 test('a punch hurts a creature in front of you, not one behind', () => {
