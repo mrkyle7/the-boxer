@@ -313,6 +313,25 @@ test('a guest who starts playing is reported to the owner once; signed-in player
   });
 });
 
+test('on your own against a bot, the fight pauses (break reminders)', async () => {
+  await withServer(async (port, connect) => {
+    const a = await connect();
+    a.send({ t: 'hello', name: 'Solo' });
+    a.send({ t: 'bot', level: 'easy' });
+    const start = await a.next((m) => m.t === 'start');
+    assert.strictEqual(start.pausable, true);
+    const room = [...rooms.values()].find((r) => r.game);
+    a.send({ t: 'pause', on: true });
+    await new Promise((r) => setTimeout(r, 50));
+    const t0 = room.game.tick;
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(room.game.tick, t0, 'paused');
+    a.send({ t: 'pause', on: false });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(room.game.tick > t0, 'carries on');
+  });
+});
+
 test('fight a bot straight from the lobby', async () => {
   await withServer(async (port, connect) => {
     const a = await connect();

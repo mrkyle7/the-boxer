@@ -200,14 +200,18 @@ function startMatch(room) {
   const names = room.fighters.map((p) => p.name);
   room.game = Game.createGame(names, { fists: true, venue: room.venue });
   room.rematch = new Set();
+  room.paused = false;
+  // Only one person against bots: they can pause (nobody else is kept waiting).
+  const pausable = humans(room).length === 1;
   room.fighters.forEach((p, i) => {
     p.seat = i;
     if (p.isBot) p.bot = Bot.createBot(p.level); // fresh for each match
-    send(p, { t: 'start', you: i, names, code: room.code, mode: room.game.mode, venue: room.venue });
+    send(p, { t: 'start', you: i, names, code: room.code, mode: room.game.mode, venue: room.venue, pausable });
   });
   stopLoop(room);
   let n = 0;
   room.loop = setInterval(() => {
+    if (room.paused) return; // on your own against bots, paused
     room.fighters.forEach((p, i) => { if (p && p.isBot) Bot.botTick(room.game, i, p.bot); });
     Game.step(room.game);
     if (++n % FIGHT_BROADCAST_EVERY !== 0) return;
@@ -349,10 +353,14 @@ const handlers = {
     room.venue = cleanVenue(msg.venue);
     sendRoom(room);
   },
-  /** Pausing an adventure you're playing on your own (the menu's open). */
+  /**
+   * Pausing when you're the only person playing: an adventure on your own
+   * (the menu's open), or a fight against bots (the pause button, or a break
+   * reminder from cheetahmoongames.com/break.js).
+   */
   pause(ws, msg) {
     const room = ws.room;
-    if (!room || !adventure(room) || !fighting(room) || humans(room).length !== 1) return;
+    if (!room || !fighting(room) || humans(room).length !== 1) return;
     room.paused = !!msg.on;
   },
   /**

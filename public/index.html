@@ -15,6 +15,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bangers&family=Barlow:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <!-- Break reminders after a stretch of play, shared by every Cheetah Moon game -->
+  <script src="https://cheetahmoongames.com/break.js" defer></script>
 </head>
 <body>
   <main id="app">
@@ -174,6 +176,15 @@
           <div class="actions">
             <button id="rematch" class="btn btn-primary">Rematch</button>
             <button id="leave" class="btn">Leave ring</button>
+          </div>
+        </div>
+        <button id="fight-pause" class="adv-menu-btn" aria-label="Pause" hidden>❚❚</button>
+        <div id="paused" class="result adv-menu" role="dialog" aria-labelledby="paused-title" hidden>
+          <h2 id="paused-title">Paused</h2>
+          <p class="note">The bots wait for you.</p>
+          <div class="actions adv-menu-actions">
+            <button id="paused-back" class="btn btn-primary">Keep playing</button>
+            <button id="paused-leave" class="btn btn-ghost">Leave ring</button>
           </div>
         </div>
         <div id="kb" class="kb" hidden aria-label="Cheat code keyboard"></div>
