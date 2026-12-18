@@ -36,8 +36,10 @@
   let banner = null;
   let shake = 0;
   let lastPhase = null;
+  let levelOver = false;
 
   function start(msg) {
+    levelOver = false;
     me = msg.you;
     names = msg.names;
     snap = null;
@@ -545,6 +547,11 @@
     $('adv-menu').hidden = true;
     art().send({ t: 'pause', on: false });
   }
+  // Break reminders (cheetahmoongames.com/break.js): held while a level's on
+  // (client.js asks), and when one shows the menu opens, which pauses if
+  // you're on your own.
+  window.BoxerAdventurePlaying = () => isActive() && !!snap && !levelOver && $('adv-menu').hidden;
+  window.addEventListener('cheetahmoon:pause', () => { if (!levelOver) openMenu(); });
   $('adv-menu-btn').addEventListener('click', () => ($('adv-menu').hidden ? openMenu() : closeMenu()));
   $('adv-menu-back').addEventListener('click', closeMenu);
   $('adv-menu-save').addEventListener('click', () => {
@@ -619,7 +626,7 @@
     if (!isActive()) return false;
     switch (msg.t) {
       case 'state': onState(msg.s, msg.e || []); return true;
-      case 'adventureOver': setTimeout(() => showResult(msg.won), 400); return true;
+      case 'adventureOver': levelOver = true; setTimeout(() => showResult(msg.won), 400); return true;
       case 'leaderboard': setTimeout(() => showRank(msg), 500); return true;
       case 'playerLeft':
         if (snap && $('adv-result').hidden) announce(`${msg.name} left`, 'The rest play on', '#ffffff', 90);

@@ -142,6 +142,9 @@
         document.body.classList.toggle('ring', mode === 'ring');
         document.body.classList.toggle('flat', mode === 'ring' && scenery !== 'ring');
         roomCode = msg.code;
+        pausable = !!msg.pausable;
+        $('paused').hidden = true;
+        $('fight-pause').hidden = !pausable;
         snap = null;
         display = null;
         lastPhase = null;
@@ -289,7 +292,11 @@
     for (const e of events) onEvent(e);
     if (s.phase !== lastPhase) {
       if (s.phase === 'countdown') announce(`Round ${s.round}`, 80, '#ffffff');
-      if (s.phase === 'matchEnd') setTimeout(showResult, 900);
+      if (s.phase === 'matchEnd') {
+        $('fight-pause').hidden = true;
+        $('paused').hidden = true;
+        setTimeout(showResult, 900);
+      }
       lastPhase = s.phase;
     }
   }
@@ -1506,6 +1513,40 @@
   };
   $('leave').addEventListener('click', toLobby);
   $('notice-ok').addEventListener('click', toLobby);
+
+  // ---- Pause (one person against bots) and break reminders ------------------
+  // cheetahmoongames.com/break.js asks every live game to hold its break
+  // reminder during a fight (busy) and to pause when one shows. A fight against
+  // bots pauses; a fight with other people can't, so the reminder waits for the
+  // bell (or break.js's own cap).
+
+  let pausable = false; // this fight: only you against bots
+  const matchOn = () => $('fight').classList.contains('active') && !!snap && snap.phase !== 'matchEnd';
+  function pauseFight() {
+    if (!pausable || !matchOn() || !$('paused').hidden) return;
+    for (const k of ['left', 'right', 'up', 'down', 'block']) if (held[k]) setHold(k, false);
+    send({ t: 'pause', on: true });
+    $('paused').hidden = false;
+    $('paused-back').focus();
+  }
+  function resumeFight() {
+    if ($('paused').hidden) return;
+    $('paused').hidden = true;
+    send({ t: 'pause', on: false });
+  }
+  $('fight-pause').addEventListener('click', () => ($('paused').hidden ? pauseFight() : resumeFight()));
+  $('paused-back').addEventListener('click', resumeFight);
+  $('paused-leave').addEventListener('click', () => { $('paused').hidden = true; toLobby(); });
+  window.addEventListener('cheetahmoon:pause', pauseFight);
+
+  function breaksBusy(on) {
+    const b = window.CheetahMoon && window.CheetahMoon.breaks;
+    if (b && typeof b.busy === 'function') b.busy(on);
+  }
+  setInterval(() => {
+    const adventuring = typeof window.BoxerAdventurePlaying === 'function' && window.BoxerAdventurePlaying();
+    breaksBusy((matchOn() && $('paused').hidden) || adventuring);
+  }, 1000);
 
   // ---- Poses -----------------------------------------------------------------
   // Local frame: origin between the feet, +x toward the opponent, -y up.

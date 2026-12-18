@@ -1,0 +1,29 @@
+'use strict';
+
+// Every page a player plays on loads the site's break reminders
+// (https://cheetahmoongames.com/break.js; "Break reminders" in
+// mrkyle7/cheetahmoongames' ADDING_A_GAME.md). offline.html is shown with no
+// connection, so it can't.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function pages(dir) {
+  const found = [];
+  for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, f.name);
+    if (f.isDirectory()) found.push(...pages(p));
+    else if (f.name.endsWith('.html') && f.name !== 'offline.html') found.push(p);
+  }
+  return found;
+}
+
+test('every page loads the break reminders', () => {
+  const all = pages(path.join(__dirname, '..', 'public'));
+  assert.ok(all.length > 0);
+  for (const page of all) {
+    const text = fs.readFileSync(page, 'utf8');
+    assert.match(text, /<script src="https:\/\/cheetahmoongames\.com\/break\.js" defer><\/script>/, `${path.basename(page)} doesn't load break.js`);
+  }
+});
