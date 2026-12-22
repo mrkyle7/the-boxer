@@ -457,11 +457,14 @@
       const who = document.createElement('span');
       who.className = 'who';
       who.textContent = e.name;
-      const how = document.createElement('small');
-      const L = A.LEVELS[e.level - 1];
-      how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
-        + (e.from > 1 ? ` (from level ${e.from})` : '');
-      who.append(how);
+      // One game's score says how far they got; a total is from all their games.
+      if (e.level) {
+        const how = document.createElement('small');
+        const L = A.LEVELS[e.level - 1];
+        how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
+          + (e.from > 1 ? ` (from level ${e.from})` : '');
+        who.append(how);
+      }
       // Played together: who with (the score is this player's own).
       if (Array.isArray(e.with) && e.with.length) {
         const mates = document.createElement('small');
@@ -490,14 +493,16 @@
     list.hidden = false;
   }
 
-  /** The lobby's leaderboard (one board for each size of team): fetched when the page opens, and fresh whenever it's opened. */
-  let boardPlayers = 1;
+  /** The lobby's leaderboard (one board for each size of team, and total points): fetched when the page opens, and fresh whenever it's opened. */
+  let boardPlayers = '1'; // or 'total'
   async function loadBoard() {
     const list = $('leaderboard-list');
     if (!list) return;
+    const asked = boardPlayers;
     try {
-      const res = await fetch(`/api/leaderboard?players=${boardPlayers}`, { cache: 'no-store' });
+      const res = await fetch(`/api/leaderboard?players=${asked}`, { cache: 'no-store' });
       const data = await res.json();
+      if (asked !== boardPlayers) return; // they've picked another board since
       fillBoard(list, (data.scores || []).slice(0, 10));
     } catch {
       list.textContent = '';
@@ -510,12 +515,13 @@
   if ($('leaderboard')) {
     $('leaderboard').addEventListener('toggle', () => { if ($('leaderboard').open) loadBoard(); });
     document.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
-      boardPlayers = Number(b.dataset.board);
+      boardPlayers = b.dataset.board;
       document.querySelectorAll('[data-board]').forEach((t) => {
         const on = t === b;
         t.classList.toggle('on', on);
         t.setAttribute('aria-selected', String(on));
       });
+      $('leaderboard-note').hidden = boardPlayers !== 'total';
       loadBoard();
     }));
     loadBoard();
