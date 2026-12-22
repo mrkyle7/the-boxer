@@ -25,6 +25,9 @@
 (function (root) {
   'use strict';
 
+  // The team challenge in each level (coop.js).
+  const Coop = typeof module !== 'undefined' && module.exports ? require('./coop.js') : root.BoxerCoop;
+
   const TICK_RATE = 60;
   const VIEW_W = 1000;
   const VIEW_H = 560;
@@ -998,6 +1001,7 @@
       seed: opts.seed === undefined ? 1 : opts.seed | 0,
       golden: [], // the levels whose golden glove has been found
       secrets: 0, // secret rooms and hidden stairs found
+      stars: [], // the levels whose team challenge has been done
       from: 0, // the level this adventure started on (kept through a save)
       players: names.map((name) => makePlayer(name)),
       over: false,
@@ -1011,6 +1015,7 @@
       g.lives = Math.max(1, Math.floor(Number(r.lives) || 1)) + LIVES_EACH * Math.max(0, n - 1);
       g.golden = (Array.isArray(r.golden) ? r.golden : []).filter((k) => Number.isInteger(k) && k >= 0 && k < LEVELS.length);
       g.secrets = Math.max(0, Math.floor(Number(r.secrets) || 0));
+      g.stars = (Array.isArray(r.stars) ? r.stars : []).filter((k) => Number.isInteger(k) && k >= 0 && k < LEVELS.length);
       g.from = Math.max(0, Math.min(LEVELS.length - 1, Math.floor(Number(r.from) || 0)));
       // Whoever saved it (the first player) has their own score back.
       g.players[0].stats.score = Math.max(0, Math.min(g.score, Math.floor(Number(r.mine) || 0)));
@@ -1029,7 +1034,7 @@
   function progress(g, seat = 0) {
     const c = g.checkpoint;
     // `mine`: the saver's own part of the score, so carrying on keeps it.
-    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, from: g.from, mine: (c.mine && c.mine[seat]) || 0 };
+    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, stars: c.stars.slice(), from: g.from, mine: (c.mine && c.mine[seat]) || 0 };
   }
 
   /** Sets up a level: everyone in at the start, back on their feet. */
@@ -1037,7 +1042,7 @@
     g.level = level;
     g.L = LEVELS[level];
     // The save point: how things stood as this level began.
-    g.checkpoint = { level, score: g.score, lives: g.lives, golden: g.golden.slice(), secrets: g.secrets, mine: g.players.map((p) => p.stats.score) };
+    g.checkpoint = { level, score: g.score, lives: g.lives, golden: g.golden.slice(), secrets: g.secrets, stars: g.stars.slice(), mine: g.players.map((p) => p.stats.score) };
     g.phase = 'ready';
     g.phaseT = 0;
     g.camX = 0;
@@ -1061,6 +1066,7 @@
     g.inRoom = null;
     g.stash = null;
     g.foundHere = [];
+    g.coop = Coop.create(level);
     // This time: how many secret rooms, which ways in, who lives in each,
     // and which has the golden glove.
     const L = g.L;
@@ -2684,6 +2690,7 @@
     g.players.forEach((p, i) => {
       if (down(p)) return;
       const box = attackBox(p);
+      p.box = box; // for the team challenge
       const px0 = p.x - PLAYER_HW;
       const px1 = p.x + PLAYER_HW;
       const py0 = p.y - PLAYER_H;
@@ -2924,7 +2931,7 @@
     if (!alive.length) return;
     const xs = alive.map((p) => p.x);
     const want = Math.min(Math.max(...xs) - VIEW_W * 0.45, Math.min(...xs) - 60);
-    g.camX = Math.max(0, Math.min(g.L.arenaX, Math.max(g.camX, want)));
+    g.camX = Math.max(0, Math.min(g.L.arenaX, Math.max(g.camX, Math.min(want, Coop.camCap(g)))));
     if (g.camX >= g.L.arenaX && g.phase === 'run') {
       g.phase = 'bossIntro';
       g.phaseT = 0;
@@ -2988,6 +2995,7 @@
       stepFistsAndSnacks(g);
     }
     if (g.phase === 'run' || g.phase === 'boss' || g.phase === 'bossIntro') interact(g);
+    Coop.step(g, { rand, collect, hurtEnemy });
     updateCamera(g);
     spawnAhead(g);
   }
@@ -3017,6 +3025,8 @@
       inRoom: g.inRoom ? g.inRoom.room : null,
       golden: g.golden.length,
       secrets: g.secrets,
+      stars: g.stars.length,
+      coop: g.inRoom ? null : Coop.snapshot(g),
       players: g.players.map((p) => ({
         name: p.name, x: r1(p.x), y: r1(p.y), vy: r1(p.vy), facing: p.facing, state: p.state, move: p.move, t: p.t,
         hp: Math.max(0, p.hp), invuln: p.invuln, onGround: p.onGround, out: p.out, left: p.left, fell: p.fell,

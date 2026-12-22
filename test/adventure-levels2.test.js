@@ -212,7 +212,7 @@ test('a save point is the start of the level you are on: carrying on plays it ag
   g.lives = 1;
   g.secrets = 4;
   const save = A.progress(g);
-  assert.deepStrictEqual(save, { level: 2, score: 1500, lives: A.LIVES_EACH, golden: [0], secrets: 0, from: 1, mine: 0 });
+  assert.deepStrictEqual(save, { level: 2, score: 1500, lives: A.LIVES_EACH, golden: [0], secrets: 0, stars: [], from: 1, mine: 0 });
   // Carrying on, alone or with a friend.
   const back = A.createGame(['A'], { resume: save });
   assert.strictEqual(back.level, 2);
