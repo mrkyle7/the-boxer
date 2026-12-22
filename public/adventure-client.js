@@ -324,6 +324,29 @@
         announce('Secret found!', null, '#ffd23f', 80);
         play('fanfare');
         break;
+      case 'flowerBounce':
+        floatText(e.x, e.y - 20, 'Boing!', '#ffb8e0', 26);
+        play('grow');
+        break;
+      case 'torch':
+        sparks(e.x, e.y, '#ffb03a', 14, 4);
+        play('zap');
+        break;
+      case 'dig':
+        sparks(e.x, e.y - 6, '#e8d29a', 12, 4);
+        play('chomp');
+        break;
+      case 'jar':
+        sparks(e.x, e.y - 40, ['#ff3b5c', '#5a8cff', '#ffd23f', '#3bd16f'][Math.floor(Math.random() * 4)], 12, 4);
+        play('clang');
+        break;
+      case 'pad':
+        sparks(e.x, e.y - 6, e.right ? '#8affc0' : '#ff6f73', 10, 3);
+        play(e.right ? 'tinkle' : 'block');
+        break;
+      case 'trick':
+        sparks(e.x, e.y, '#fff6c8', 24, 5);
+        break;
       case 'rockHit':
         sparks(e.x, e.y, e.kind === 'ice' ? '#dff2ff' : '#b8b0a4', 8, 3);
         play('clang');
@@ -360,7 +383,7 @@
         shake = Math.max(shake, 10);
         play('slam');
         break;
-      case 'boing':
+      case 'gobBounce':
         dust(e.x, e.y + 20, 3);
         play('blink');
         break;
@@ -478,11 +501,14 @@
       const who = document.createElement('span');
       who.className = 'who';
       who.textContent = e.name;
-      const how = document.createElement('small');
-      const L = A.LEVELS[e.level - 1];
-      how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
-        + (e.from > 1 ? ` (from level ${e.from})` : '');
-      who.append(how);
+      // One game's score says how far they got; a total is from all their games.
+      if (e.level) {
+        const how = document.createElement('small');
+        const L = A.LEVELS[e.level - 1];
+        how.textContent = (e.won ? 'Beat every boss' : `Reached level ${e.level}${L ? `: ${L.name}` : ''}`)
+          + (e.from > 1 ? ` (from level ${e.from})` : '');
+        who.append(how);
+      }
       // Played together: who with (the score is this player's own).
       if (Array.isArray(e.with) && e.with.length) {
         const mates = document.createElement('small');
@@ -511,14 +537,16 @@
     list.hidden = false;
   }
 
-  /** The lobby's leaderboard (one board for each size of team): fetched when the page opens, and fresh whenever it's opened. */
-  let boardPlayers = 1;
+  /** The lobby's leaderboard (one board for each size of team, and total points): fetched when the page opens, and fresh whenever it's opened. */
+  let boardPlayers = '1'; // or 'total'
   async function loadBoard() {
     const list = $('leaderboard-list');
     if (!list) return;
+    const asked = boardPlayers;
     try {
-      const res = await fetch(`/api/leaderboard?players=${boardPlayers}`, { cache: 'no-store' });
+      const res = await fetch(`/api/leaderboard?players=${asked}`, { cache: 'no-store' });
       const data = await res.json();
+      if (asked !== boardPlayers) return; // they've picked another board since
       fillBoard(list, (data.scores || []).slice(0, 10));
     } catch {
       list.textContent = '';
@@ -531,12 +559,13 @@
   if ($('leaderboard')) {
     $('leaderboard').addEventListener('toggle', () => { if ($('leaderboard').open) loadBoard(); });
     document.querySelectorAll('[data-board]').forEach((b) => b.addEventListener('click', () => {
-      boardPlayers = Number(b.dataset.board);
+      boardPlayers = b.dataset.board;
       document.querySelectorAll('[data-board]').forEach((t) => {
         const on = t === b;
         t.classList.toggle('on', on);
         t.setAttribute('aria-selected', String(on));
       });
+      $('leaderboard-note').hidden = boardPlayers !== 'total';
       loadBoard();
     }));
     loadBoard();
@@ -1869,6 +1898,231 @@
       drawRock(r, (snap.rockHits && snap.rockHits[r.id]) || 0);
     }
   }
+
+  // Each level's own secret (what they do is in adventure.js, "One of a kind").
+  const PAD_COLORS = ['#ff5a6a', '#5ab4ff', '#ffd23f'];
+  function drawTrick(clock) {
+    const T = lvl().trick;
+    const t = snap.trick;
+    if (!t || roomNow() || T.x < cam - 500 || T.x > cam + W + 500) return;
+    const { x, y } = T;
+    if (T.kind === 'flower') {
+      // A big droopy flower with a springy middle.
+      const squash = Math.max(0, 1 - snapAge(t.n) / 20) * 12;
+      const top = y - A.FLOWER_H + squash;
+      ctx.strokeStyle = '#2f7a2b';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x - 8, y - 14, x, top + 6);
+      ctx.stroke();
+      ellipse(x - 16, y - 8, 14, 5, '#3f9b3a', 0.4);
+      ellipse(x + 16, y - 8, 14, 5, '#3f9b3a', -0.4);
+      for (let k = -3; k <= 3; k++) ellipse(x + k * 12, top + 6 + Math.abs(k) * 2, 11, 7, k % 2 ? '#ff7ab8' : '#ff9ccc', k * 0.2);
+      ellipse(x, top + 3, 20, 6, '#ffd23f');
+    } else if (T.kind === 'grave') {
+      ctx.fillStyle = '#6a6e80';
+      roundRect(x - 24, y - 58, 48, 60, 20);
+      ctx.fill();
+      ctx.fillStyle = '#4e5262';
+      ctx.fillRect(x - 3, y - 46, 6, 24);
+      ctx.fillRect(x - 10, y - 40, 20, 6);
+      ellipse(x - 14, y - 2, 14, 4, '#3f7a4a');
+      ellipse(x + 16, y - 2, 12, 4, '#3f7a4a');
+      // It peeps out while you keep still, then floats off, waving.
+      const age = t.done ? snapAge(t.at) : 0;
+      const up = t.done ? 1 : t.n / A.WAIT_TICKS;
+      if (up > 0.15 && age < 240) {
+        ctx.save();
+        ctx.globalAlpha = 0.85 * (t.done ? clamp01(1 - (age - 150) / 90) : up);
+        const gy = y - 44 - up * 30 - age * 0.6;
+        const gx = x + Math.sin(clock * 2) * (t.done ? 14 : 2);
+        ctx.fillStyle = '#f4f0ff';
+        ctx.beginPath();
+        ctx.arc(gx, gy, 20, Math.PI, 0);
+        for (let j = 0; j <= 4; j++) ctx.lineTo(gx + 20 - j * 10, gy + 24 + (j % 2 ? -6 : 0));
+        ctx.fill();
+        ellipse(gx - 7, gy - 2, 3, 4, '#222');
+        ellipse(gx + 7, gy - 2, 3, 4, '#222');
+        ellipse(gx - 11, gy + 6, 4, 2, '#ffb8d0');
+        ellipse(gx + 11, gy + 6, 4, 2, '#ffb8d0');
+        ctx.restore();
+      }
+    } else if (T.kind === 'snowball') {
+      const bx = T.to;
+      ellipse(bx, y - 16, 26, 19, '#f4f8fc');
+      ellipse(bx, y - 44, 19, 16, '#f4f8fc');
+      for (const k of [0, 1]) ellipse(bx, y - 38 - k * 10, 2.4, 2.4, '#1f2430');
+      ctx.strokeStyle = '#7a5226';
+      ctx.lineWidth = 3;
+      const wave = t.done ? Math.sin(clock * 8) * 12 : 14;
+      ctx.beginPath();
+      ctx.moveTo(bx - 16, y - 46);
+      ctx.lineTo(bx - 38, y - 46 + (t.done ? -wave - 8 : 14));
+      ctx.moveTo(bx + 16, y - 46);
+      ctx.lineTo(bx + 38, y - 46 + (t.done ? wave - 8 : 14));
+      ctx.stroke();
+      if (t.done) {
+        const hop = clamp01(snapAge(t.at) / 20);
+        const hy = y - 22 - 50 * hop - Math.sin(hop * Math.PI) * 30;
+        ellipse(bx, hy, 17, 16, '#f4f8fc');
+        ellipse(bx - 6, hy - 3, 2.4, 2.4, '#1f2430');
+        ellipse(bx + 6, hy - 3, 2.4, 2.4, '#1f2430');
+        ctx.fillStyle = '#ff8a2a';
+        ctx.fillRect(bx - 1, hy, 14, 4);
+        ctx.fillStyle = '#1f2430';
+        ctx.fillRect(bx - 14, hy - 17, 28, 4);
+        ctx.fillRect(bx - 9, hy - 33, 18, 17);
+      } else {
+        const r = A.snowballR(T, t);
+        ellipse(t.x, y + 1, r, 4, 'rgba(40,70,110,0.25)');
+        ellipse(t.x, y - r, r, r, '#ffffff');
+        const a = t.x / r;
+        ellipse(t.x + Math.cos(a) * r * 0.5, y - r + Math.sin(a) * r * 0.5, r * 0.3, r * 0.22, '#cfe2f4', a);
+        ctx.strokeStyle = '#9cc2e2';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(t.x, y - r, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (T.kind === 'torches') {
+      T.at.forEach((tx, k) => {
+        ctx.fillStyle = '#2a1a18';
+        ctx.fillRect(tx - 4, y - 50, 8, 50);
+        ctx.fillRect(tx - 12, y - 4, 24, 4);
+        ctx.fillStyle = '#8a6a5a';
+        ctx.beginPath();
+        ctx.moveTo(tx - 17, y - 64);
+        ctx.lineTo(tx + 17, y - 64);
+        ctx.lineTo(tx + 9, y - 48);
+        ctx.lineTo(tx - 9, y - 48);
+        ctx.fill();
+        if (t.lit.includes(k)) {
+          const f = Math.sin(clock * 14 + k * 2) * 3;
+          ellipse(tx, y - 78, 34, 34, 'rgba(255,150,40,0.2)');
+          ellipse(tx, y - 78, 11, 18 + f, '#ff7a1a');
+          ellipse(tx, y - 73, 6, 10 + f, '#ffe07a');
+        } else {
+          const u = (clock * 0.4 + k / 3) % 1;
+          ellipse(tx + Math.sin(u * 6) * 4, y - 68 - u * 34, 3 + u * 5, 3 + u * 4, `rgba(190,180,175,${0.4 * (1 - u)})`);
+        }
+      });
+    } else if (T.kind === 'lamp') {
+      const rub = t.done ? 0 : t.n / A.RUB_TICKS;
+      const lx = x + Math.sin(clock * 50) * 3 * rub;
+      if (rub > 0) ellipse(lx, y - 16, 40, 28, `rgba(255,220,90,${0.35 * rub})`);
+      ellipse(lx, y - 12, 20, 10, '#d9a520');
+      ellipse(lx, y - 3, 11, 3, '#a87a10');
+      ellipse(lx, y - 22, 7, 4, '#a87a10');
+      ctx.strokeStyle = '#d9a520';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(lx + 16, y - 12);
+      ctx.quadraticCurveTo(lx + 28, y - 10, lx + 33, y - 22);
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(lx - 22, y - 14, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ellipse(lx - 5, y - 15, 6, 2.5, 'rgba(255,255,255,0.6)');
+      const age = t.done ? snapAge(t.at) : 999;
+      if (age < 260) {
+        // The genie, out for a stretch.
+        const k = clamp01(age / 30);
+        const gy = y - 60 - k * 90 + Math.sin(clock * 3) * 5;
+        ctx.save();
+        ctx.globalAlpha = 0.92 * clamp01((260 - age) / 60);
+        ctx.fillStyle = '#5aa0ff';
+        ctx.beginPath();
+        ctx.moveTo(x + 33, y - 22);
+        ctx.quadraticCurveTo(x + 50, gy + 60, x - 28 * k, gy + 10);
+        ctx.lineTo(x + 28 * k, gy + 10);
+        ctx.quadraticCurveTo(x + 60, gy + 60, x + 33, y - 22);
+        ctx.fill();
+        ellipse(x, gy + 8, 30 * k, 22 * k, '#5aa0ff');
+        ellipse(x, gy - 24, 16 * k, 16 * k, '#7ab8ff');
+        eye(x - 6, gy - 27, 3.5, 0);
+        eye(x + 6, gy - 27, 3.5, 0);
+        ellipse(x, gy - 17, 6, 3, '#1f3a7a');
+        ellipse(x, gy - 40, 13 * k, 7 * k, '#ffffff');
+        ellipse(x, gy - 40, 4, 4, '#e03a3e');
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillRect(x - 22, gy + 6, 44, 5);
+        ctx.restore();
+      }
+    } else if (T.kind === 'dig') {
+      if (t.n > 0) ellipse(x, y - 1, 16 + t.n * 5, 4 + t.n, '#8a6a3a');
+      if (!t.done) {
+        ctx.strokeStyle = 'rgba(190,60,40,0.75)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(x - 15, y - 3);
+        ctx.lineTo(x + 15, y + 9);
+        ctx.moveTo(x + 15, y - 3);
+        ctx.lineTo(x - 15, y + 9);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#7a4a24';
+        ctx.fillRect(x - 28, y - 30, 56, 30);
+        for (let k = 0; k < 9; k++) ellipse(x - 22 + k * 5.5, y - 32 - (k % 3) * 3, 6, 4, k % 2 ? '#ffd23f' : '#e0a400');
+        ctx.fillStyle = '#5e3417';
+        roundRect(x - 30, y - 62, 60, 20, 9);
+        ctx.fill();
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillRect(x - 28, y - 20, 56, 4);
+        ctx.fillRect(x - 5, y - 24, 10, 12);
+      }
+    } else if (T.kind === 'jar') {
+      if (!t.n) {
+        // Invisible, but for a glint now and then.
+        const u = (clock % 4) / 0.5;
+        if (u < 1) drawStar(x + 14, A.JAR_Y - 50, 6 * Math.sin(u * Math.PI), '#ffffff');
+        return;
+      }
+      const bump = Math.max(0, 1 - snapAge(t.at) / 12) * 10;
+      const by = A.JAR_Y - bump;
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      roundRect(x - 30, by - 60, 60, 60, 12);
+      ctx.fill();
+      for (let k = 0; k < (A.SWEETS - t.n) * 2; k++) {
+        ellipse(x - 20 + (k % 5) * 10, by - 9 - Math.floor(k / 5) * 11, 6, 6, ['#ff3b5c', '#5a8cff', '#ffd23f', '#3bd16f'][k % 4]);
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      roundRect(x - 30, by - 60, 60, 60, 12);
+      ctx.stroke();
+      ctx.fillStyle = '#e0202a';
+      ctx.fillRect(x - 26, by - 70, 52, 11);
+    } else if (T.kind === 'pads') {
+      T.at.forEach((px, k) => {
+        const on = t.done || t.order.slice(0, t.n).includes(k);
+        ctx.fillStyle = '#4a5260';
+        ctx.fillRect(px - A.PAD_W / 2, y - 5, A.PAD_W, 7);
+        if (on) ellipse(px, y - 8, 34, 14, 'rgba(255,255,255,0.25)');
+        ctx.globalAlpha = on ? 1 : 0.55;
+        ctx.fillStyle = PAD_COLORS[k];
+        ctx.fillRect(px - A.PAD_W / 2 + 5, y - 7, A.PAD_W - 10, 5);
+        ctx.globalAlpha = 1;
+      });
+      // The dish, its light blinking the order (then a gap).
+      const dx = T.dish;
+      ctx.fillStyle = '#6a7484';
+      ctx.fillRect(dx - 3, y - 50, 6, 50);
+      ctx.fillRect(dx - 14, y - 4, 28, 4);
+      ellipse(dx - 4, y - 62, 26, 11, '#cfd6e0', -0.7);
+      ellipse(dx - 7, y - 65, 20, 7, '#9aa4b4', -0.7);
+      const beat = (clock / 0.7) % 5;
+      const which = t.done ? Math.floor(clock * 6) % 3 : beat < 3 && beat % 1 < 0.7 ? t.order[Math.floor(beat)] : -1;
+      ellipse(dx - 20, y - 80, 7, 7, which < 0 ? '#2a3040' : PAD_COLORS[which]);
+      if (which >= 0) {
+        ctx.globalAlpha = 0.3;
+        ellipse(dx - 20, y - 80, 16, 16, PAD_COLORS[which]);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+  /** Ticks since the engine's tick `at` (never, if it hasn't happened). */
+  const snapAge = (at) => (at ? snap.tick - at : Infinity);
 
   function drawDoor(d, open, clock) {
     const { x, y } = d;
@@ -4266,6 +4520,7 @@
     drawArenaBack(clock);
     drawGround(clock);
     drawDoorsAndRocks(clock);
+    drawTrick(clock);
     for (const [i, p] of s.players.entries()) if (p.mirage) drawMirage(i, p, clock);
     for (const sn of s.snacks) drawSnack(sn, clock);
 

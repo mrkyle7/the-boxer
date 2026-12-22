@@ -538,3 +538,75 @@ test("one guest's save isn't another's; a signed-in player's goes with their acc
     assert.strictEqual((await kim.next((m) => m.t === 'save')).save.level, 0);
   });
 });
+
+test('total points: games, quits and saves all add up, and nothing counts twice', async () => {
+  await withServer(async (port, connect) => {
+    const total = async () => (await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=total`)).json()).scores;
+    const until = async (want) => {
+      for (let k = 0; k < 100 && JSON.stringify(await total()) !== JSON.stringify(want); k++) await new Promise((r) => setTimeout(r, 20));
+      assert.deepStrictEqual(await total(), want);
+    };
+    const running = () => [...rooms.values()].find((r) => r.kind === 'adventure' && r.game && !r.game.over).game;
+    const started = (c) => c.next((m) => m.t === 'start' && m.mode === 'adventure');
+    const a = await connect('userjwt=Kim');
+    // A game that ends.
+    a.send({ t: 'adventure', solo: true, level: 0 });
+    await started(a);
+    running().players[0].stats.score = 500;
+    running().over = true;
+    await a.next((m) => m.t === 'leaderboard');
+    await until([{ name: 'Kim', score: 500 }]);
+    // One they quit.
+    a.send({ t: 'adventure', solo: true, level: 0 });
+    await started(a);
+    running().players[0].stats.score = 40;
+    a.send({ t: 'leave' });
+    await until([{ name: 'Kim', score: 540 }]);
+    // One they save with 300 (200 of it from before the level), and carry on to 1000.
+    a.send({ t: 'adventure', solo: true, level: 0 });
+    await started(a);
+    const g = running();
+    g.score = 300;
+    g.players[0].stats.score = 300;
+    g.checkpoint.score = 200;
+    g.checkpoint.mine = [200];
+    a.send({ t: 'saveQuit' });
+    assert.ok((await a.next((m) => m.t === 'saved')).ok);
+    await until([{ name: 'Kim', score: 840 }]);
+    a.send({ t: 'resume', solo: true });
+    await started(a);
+    assert.strictEqual(running().players[0].stats.score, 200);
+    running().players[0].stats.score = 1000;
+    running().over = true;
+    await a.next((m) => m.t === 'leaderboard');
+    await until([{ name: 'Kim', score: 1640 }]);
+    // Leaving after it's over adds nothing more; nor does playing again start from there.
+    a.send({ t: 'rematch' });
+    await started(a);
+    running().players[0].stats.score = 10;
+    a.send({ t: 'leave' });
+    await until([{ name: 'Kim', score: 1650 }]);
+  });
+});
+
+test('total points: someone who leaves a team game keeps theirs, once', async () => {
+  await withServer(async (port, connect) => {
+    const a = await connect('userjwt=Ann');
+    const b = await connect('userjwt=Bob');
+    a.send({ t: 'adventure', level: 0 });
+    const { code } = await a.next((m) => m.t === 'room');
+    b.send({ t: 'join', code });
+    await a.next((m) => m.t === 'room' && m.players.length === 2);
+    a.send({ t: 'start' });
+    await a.next((m) => m.t === 'start');
+    const g = rooms.get(code).game;
+    g.players[0].stats.score = 700;
+    g.players[1].stats.score = 250;
+    b.send({ t: 'leave' });
+    await a.next((m) => m.t === 'playerLeft');
+    g.over = true;
+    await a.next((m) => m.t === 'leaderboard');
+    const { scores } = await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=total`)).json();
+    assert.deepStrictEqual(scores, [{ name: 'Ann', score: 700 }, { name: 'Bob', score: 250 }]);
+  });
+});

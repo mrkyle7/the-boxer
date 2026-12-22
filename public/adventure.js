@@ -304,6 +304,18 @@
   const IDLE_TICKS = 12 * TICK_RATE;
   const GOLD_DAMAGE = 1.25; // all four golden gloves
 
+  // And each level has one odd thing of its own to work out: see "One of a
+  // kind" below for what each does. All of them pay out in coins, once.
+  const BOUNCE_V = -22; // off the meadow's big flower: nearly the top of the screen
+  const FLOWER_H = 40;
+  const WAIT_TICKS = 3 * TICK_RATE; // standing still at the gravestone
+  const RUB_TICKS = 2 * TICK_RATE; // guard up at the lamp
+  const DIGS = 5;
+  const SWEETS = 8; // in the invisible jar
+  const JAR_Y = 290; // the bottom of it
+  const PAD_W = 56;
+  const PAD_ORDERS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
   function makeLevel(info, build) {
     const solids = [];
     const platforms = [];
@@ -337,6 +349,8 @@
       pit: (x0, x1) => pits.push({ x0, x1, way: ways++ }),
     };
     let ways = 0;
+    let trick = null;
+    h.trick = (kind, x, more = {}) => { trick = { kind, x, ...more }; };
     build(h);
     // The rooms themselves, side by side off past the end, each a little different.
     for (let k = 0; k < ROOM_SLOTS; k++) {
@@ -357,9 +371,10 @@
     }
     spawns.sort((a, b) => a.x - b.x);
     pickups.forEach((p, k) => { p.id = k; });
-    const L = { ...info, solids, platforms, spawns, pickups, rocks, doors, rooms, pits, ways, end: LEVEL_END, arenaX: LEVEL_END - VIEW_W };
+    const L = { ...info, solids, platforms, spawns, pickups, rocks, doors, rooms, pits, ways, trick, end: LEVEL_END, arenaX: LEVEL_END - VIEW_W };
     for (const d of doors) d.y = surfaceBelow(L, d.x, -100);
     for (const r of rocks) r.y = surfaceBelow(L, r.x, -100);
+    trick.y = surfaceBelow(L, trick.x, GROUND_Y - 1);
     return L;
   }
 
@@ -437,6 +452,7 @@
     L.hiddenPlat(3420, 140, 100);
     L.coins(3430, 100, 3, 36);
     L.heart(3470, 60);
+    L.trick('flower', 4260);
   });
 
   const forest = makeLevel({ name: 'Spooky Forest', theme: 'forest', boss: 'owl' }, (L) => {
@@ -512,6 +528,7 @@
     L.hiddenPlat(3450, 90, 90);
     L.coins(3460, 54, 3, 32);
     L.heart(3335, 95);
+    L.trick('grave', 4250);
   });
 
   const snow = makeLevel({ name: 'Frosty Peaks', theme: 'snow', boss: 'yeti', ice: true }, (L) => {
@@ -579,6 +596,7 @@
     L.hiddenPlat(3300, 150, 90);
     L.coins(3310, 110, 3, 32);
     L.heart(3195, 185);
+    L.trick('snowball', 5880, { to: 5640 }); // push it back the way you came
   });
 
   const volcano = makeLevel({ name: 'Volcano', theme: 'volcano', boss: 'gorilla', lava: true }, (L) => {
@@ -652,6 +670,7 @@
     L.hiddenPlat(3340, 130, 90);
     L.coins(3350, 90, 3, 32);
     L.heart(3235, 165);
+    L.trick('torches', 2620, { at: [2620, 2800, 2950] });
   });
 
   const desert = makeLevel({ name: 'Sandy Desert', theme: 'desert', boss: 'kangaroo' }, (L) => {
@@ -722,6 +741,7 @@
     L.hiddenPlat(3400, 130, 90);
     L.coins(3410, 90, 3, 32);
     L.heart(3285, 165);
+    L.trick('lamp', 3920);
   });
 
   const beach = makeLevel({ name: 'Sunny Beach', theme: 'beach', boss: 'walrus', water: true }, (L) => {
@@ -795,6 +815,7 @@
     L.hiddenPlat(3240, 130, 90);
     L.coins(3250, 90, 3, 32);
     L.heart(3125, 165);
+    L.trick('dig', 4620);
   });
 
   const candy = makeLevel({ name: 'Candy Land', theme: 'candy', boss: 'gingerbread' }, (L) => {
@@ -865,6 +886,7 @@
     L.hiddenPlat(3330, 130, 90);
     L.coins(3340, 90, 3, 32);
     L.heart(3215, 165);
+    L.trick('jar', 5200);
   });
 
   // The moon: everything falls slowly, so you jump much higher (and so do they).
@@ -935,6 +957,7 @@
     L.hiddenPlat(3420, 60, 90);
     L.coins(3430, 20, 3, 32);
     L.heart(3305, 105);
+    L.trick('pads', 3990, { at: [3900, 3990, 4080], dish: 4170 });
   });
 
   const LEVELS = [meadow, forest, snow, volcano, desert, beach, candy, moon];
@@ -1032,7 +1055,7 @@
       score: 0,
       seed: opts.seed === undefined ? 1 : opts.seed | 0,
       golden: [], // the levels whose golden glove has been found
-      secrets: 0, // secret rooms and hidden stairs found
+      secrets: 0, // secret rooms, hidden stairs and one-of-a-kinds found
       from: 0, // the level this adventure started on (kept through a save)
       players: names.map((name) => makePlayer(name)),
       over: false,
@@ -1115,6 +1138,7 @@
     g.clueRoom = (g.goldenRoom + 1) % n;
     g.clueShown = 0; // letters of it spelt out so far
     for (const pk of L.pickups) if (pk.type === 'golden' && pk.room !== g.goldenRoom) g.taken.push(pk.id);
+    g.trick = newTrick(g);
     const live = g.players.filter((p) => !p.left);
     live.forEach((p, k) => {
       Object.assign(p, noPowers(), {
@@ -1752,7 +1776,7 @@
       if (pr.x < lo) { pr.x = lo; pr.vx = Math.abs(pr.vx); }
       if (pr.x > hi) { pr.x = hi; pr.vx = -Math.abs(pr.vx); }
       if (pr.y > floor) { pr.y = floor; pr.vy = -13; }
-      if (bounced) g.events.push({ type: 'boing', x: pr.x, y: pr.y });
+      if (bounced) g.events.push({ type: 'gobBounce', x: pr.x, y: pr.y });
       for (const e of live) {
         if ((pr.hit[e.id] || 0) > pr.t || !touching(e, pr.x - GOB_R, pr.y - GOB_R, pr.x + GOB_R, pr.y + GOB_R)) continue;
         pr.hit[e.id] = pr.t + 40;
@@ -1778,6 +1802,162 @@
       }
       if (last) { pr.gone = true; g.events.push({ type: 'holeShut', x: pr.x, y: pr.y }); }
     }
+  }
+
+  // ---- One of a kind: each level's own secret ---------------------------------
+  //
+  // Meadow: land on the big flower and it bounces you up to coins in the sky.
+  // Forest: stand still by the old gravestone and its shy ghost comes out.
+  // Peaks: roll the snowball back to the snowman with no head.
+  // Volcano: punch the three cold torches alight.
+  // Desert: hold your guard up at the lamp to rub it.
+  // Beach: press down on the X to dig.
+  // Candy Land: jump up into an invisible jar of sweets.
+  // Moon: jump on the three pads in the order the dish is blinking.
+
+  /** How it stands: n counts up toward it, done once it's been found. */
+  function newTrick(g) {
+    const T = g.L.trick;
+    const t = { n: 0, done: false };
+    if (T.kind === 'snowball') t.x = T.x;
+    if (T.kind === 'torches') t.lit = [];
+    // A different order each game (without using up a turn of the dice).
+    if (T.kind === 'pads') t.order = PAD_ORDERS[(g.seed >>> 0) % PAD_ORDERS.length];
+    return t;
+  }
+
+  const SNOWBALL_R = 14;
+  const snowballR = (T, t) => SNOWBALL_R + 8 * (T.x - t.x) / (T.x - T.to);
+
+  /** Coins (and a heart) raining down around x. */
+  function pour(g, x, coins) {
+    for (let k = 0; k <= coins; k++) {
+      const px = x + (k - coins / 2) * 30;
+      if (surfaceBelow(g.L, px, -100) > VIEW_H) continue; // not down a hole
+      g.extra.push({ id: `t${g.nextId++}`, type: k === coins >> 1 ? 'heart' : 'coin', x: px, y: -20 - (k % 4) * 40, fall: 5 });
+    }
+  }
+
+  function trickDone(g, i, x, y) {
+    const T = g.L.trick;
+    g.trick.done = true;
+    g.trick.at = g.tick;
+    g.events.push({ type: 'trick', kind: T.kind, i, x, y });
+    found(g, 'trick');
+  }
+
+  const TRICKS = {
+    flower(g, T, t, p, i) {
+      const top = T.y - FLOWER_H;
+      if (p.onGround || p.vy <= 0 || Math.abs(p.x - T.x) > 34 + PLAYER_HW || p.prevY > top || p.y < top) return;
+      p.y = top;
+      p.vy = BOUNCE_V;
+      t.n = g.tick;
+      g.events.push({ type: 'flowerBounce', i, x: T.x, y: top });
+      if (t.done) return;
+      for (let k = 0; k < 9; k++) {
+        g.extra.push({ id: `t${g.nextId++}`, type: k === 4 ? 'heart' : 'coin', x: T.x + (k - 4) * 32, y: 40 + Math.abs(k - 4) * 14 });
+      }
+      trickDone(g, i, T.x, top);
+    },
+    snowball(g, T, t, p, i) {
+      if (t.done || !p.onGround || !p.held.left || p.vx >= 0 || p.x < t.x || Math.abs(p.y - T.y) > 4) return;
+      const push = t.x + snowballR(T, t) + PLAYER_HW - p.x;
+      if (push <= 0) return;
+      t.x = Math.max(T.to, g.camX + 30, t.x - Math.min(push, 8));
+      if (t.x > T.to) return;
+      for (const e of enemiesOnScreen(g)) { e.frozen = FREEZE_TICKS; e.vx = 0; }
+      pour(g, T.to, 10);
+      trickDone(g, i, T.to, T.y - 60);
+    },
+    torches(g, T, t, p, i) {
+      const box = !t.done && attackBox(p);
+      if (!box) return;
+      T.at.forEach((x, k) => {
+        if (t.lit.includes(k) || !overlap(box.x0, box.y0, box.x1, box.y1, x - 16, T.y - 70, x + 16, T.y)) return;
+        t.lit.push(k);
+        g.events.push({ type: 'torch', x, y: T.y - 70 });
+      });
+      if (t.lit.length < T.at.length) return;
+      p.dragon = POWER_TICKS;
+      pour(g, p.x, 10);
+      trickDone(g, i, p.x, T.y - 70);
+    },
+    dig(g, T, t, p, i, pressed) {
+      if (t.done || !pressed || !p.onGround || Math.abs(p.x - T.x) > 34 || Math.abs(p.y - T.y) > 4) return;
+      t.n++;
+      g.events.push({ type: 'dig', x: T.x, y: T.y });
+      if (t.n < DIGS) return;
+      pour(g, T.x, 14);
+      trickDone(g, i, T.x, T.y - 30);
+    },
+    jar(g, T, t, p, i) {
+      const head = p.y - PLAYER_H;
+      if (t.n >= SWEETS || p.vy >= 0 || Math.abs(p.x - T.x) > 30 + PLAYER_HW || head > JAR_Y || p.prevY - PLAYER_H < JAR_Y) return;
+      p.y = JAR_Y + PLAYER_H;
+      p.vy = 2;
+      t.n++;
+      t.at = g.tick;
+      g.events.push({ type: 'jar', x: T.x, y: JAR_Y });
+      collect(g, p, i, { type: t.n === SWEETS ? 'heart' : 'coin', x: T.x, y: JAR_Y - 80 });
+      if (!t.done) trickDone(g, i, T.x, JAR_Y - 30);
+    },
+    pads(g, T, t, p, i, pressed, landed) {
+      if (t.done || !landed || Math.abs(p.y - T.y) > 4) return;
+      const k = T.at.findIndex((x) => Math.abs(p.x - x) <= PAD_W / 2 + 8);
+      if (k < 0) return;
+      const right = t.order[t.n] === k;
+      t.n = right ? t.n + 1 : t.order[0] === k ? 1 : 0;
+      g.events.push({ type: 'pad', x: T.at[k], y: T.y, right: t.n > 0 });
+      if (t.n < T.at.length) return;
+      for (const q of g.players) if (!down(q)) q.hp = MAX_HP;
+      pour(g, T.x, 10);
+      trickDone(g, i, T.x, T.y - 60);
+    },
+  };
+
+  /** The ones you wait at: t.n goes up while anyone's doing it, and back to nothing when they stop. */
+  const WAITS = {
+    grave: {
+      ticks: WAIT_TICKS,
+      doing: (p) => p.idle > 0,
+      then: (g, p) => { p.invisible = POWER_TICKS; },
+    },
+    lamp: {
+      ticks: RUB_TICKS,
+      doing: (p) => p.state === 'block',
+      then: (g) => { for (const q of g.players) if (!down(q)) q.giant = POWER_TICKS; },
+    },
+  };
+
+  function stepTrick(g) {
+    for (const pk of g.extra) {
+      if (!pk.fall) continue;
+      pk.y += pk.fall;
+      const rest = surfaceBelow(g.L, pk.x, -100) - 34;
+      if (pk.y >= rest) { pk.y = rest; pk.fall = 0; }
+    }
+    if (g.phase !== 'run' || g.inRoom) return;
+    const T = g.L.trick;
+    const t = g.trick;
+    const W = WAITS[T.kind];
+    if (W) {
+      if (t.done) return;
+      const i = g.players.findIndex((p) => !down(p) && p.onGround && Math.abs(p.x - T.x) < 45 && Math.abs(p.y - T.y) < 4 && W.doing(p));
+      t.n = i < 0 ? 0 : t.n + 1;
+      if (t.n < W.ticks) return;
+      W.then(g, g.players[i]);
+      pour(g, T.x, 10);
+      trickDone(g, i, T.x, T.y - 60);
+      return;
+    }
+    g.players.forEach((p, i) => {
+      const pressed = p.held.down && !p.trickDown;
+      const landed = p.onGround && p.trickAir;
+      p.trickDown = p.held.down;
+      p.trickAir = !p.onGround;
+      if (!down(p) && !busy(p)) TRICKS[T.kind](g, T, t, p, i, pressed, landed);
+    });
   }
 
   // ---- Power-ups ticking down ----------------------------------------------
@@ -3232,6 +3412,7 @@
       stepFistsAndSnacks(g);
     }
     if (g.phase === 'run' || g.phase === 'boss' || g.phase === 'bossIntro') interact(g);
+    stepTrick(g);
     updateCamera(g);
     spawnAhead(g);
   }
@@ -3247,6 +3428,7 @@
       level: g.level,
       phase: g.phase,
       phaseT: g.phaseT,
+      tick: g.tick,
       camX: r1(g.camX),
       lives: g.lives,
       score: g.score,
@@ -3262,6 +3444,7 @@
       clueDone: clueDone(g),
       clue: g.inRoom && g.inRoom.room === g.clueRoom
         ? { shown: LEVEL_CODES[g.L.theme].word.slice(0, g.clueShown), of: LEVEL_CODES[g.L.theme].word.length } : null,
+      trick: g.trick,
       inRoom: g.inRoom ? g.inRoom.room : null,
       golden: g.golden.length,
       secrets: g.secrets,
@@ -3299,7 +3482,7 @@
     LEVEL_CODES, CLUE_HITS, CLUE_X, SURF_H, ERUPT_WARN, HOLE_TICKS, SCARE_TICKS,
     CODES, POWER_TICKS, FIST_WARN, FIST_DAMAGE, CAR_DAMAGE, RUGBY_DAMAGE, FREEZE_TICKS, PIANO_TICKS, JUGGLE_TICKS,
     SNACK_HEAL, CUDDLE_STEAL, LOVE_RADIUS, PIE_DAMAGE, POISON_DAMAGE, POISON_EVERY, STOP_TICKS, FLOOD_TICKS, CHESS, PIECES,
-    ROCK_HITS, IDLE_TICKS, GOLD_DAMAGE, ROOM_X, FLYER_TIRED, FLYER_DAZED,
+    ROCK_HITS, IDLE_TICKS, WAIT_TICKS, RUB_TICKS, DIGS, SWEETS, JAR_Y, FLOWER_H, PAD_W, snowballR, GOLD_DAMAGE, ROOM_X, FLYER_TIRED, FLYER_DAZED,
     createGame, progress, loadLevel, step, setHeld, pressAction, typeKey, cheat, removePlayer, snapshot, surfaceBelow,
     spawnEnemy, spawnBoss, hurtEnemy, hurtPlayer, attackBox, sizeOf,
   };
