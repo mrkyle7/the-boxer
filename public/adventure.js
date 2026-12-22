@@ -1533,7 +1533,7 @@
   }
 
   function checkLost(g) {
-    if (g.over || g.phase === 'won') return;
+    if (g.over || g.phase === 'won' || g.phase === 'cleared') return; // the boss is down: everyone's back for the next level
     if (g.players.every((p) => p.out)) {
       g.phase = 'lost';
       g.phaseT = 0;
@@ -1596,7 +1596,9 @@
     if (!g.inRoom) return;
     const back = g.inRoom;
     g.inRoom = null;
-    g.camX = back.camX;
+    // The way out can be off the right of the screen (past a wide hole that
+    // the one out in front fell down): bring it into view, with room for four.
+    g.camX = Math.min(g.L.arenaX, Math.max(back.camX, back.x + 160 - VIEW_W));
     if (g.stash) {
       g.enemies = g.stash.enemies;
       g.projectiles = g.stash.projectiles;
@@ -1611,7 +1613,8 @@
     let k = 0;
     for (const p of g.players) {
       if (p.out) continue;
-      const px = Math.max(g.camX + 40, Math.min(g.camX + VIEW_W - 40, x + (k++ - 0.5) * 40));
+      let px = Math.max(g.camX + 40, Math.min(g.camX + VIEW_W - 40, x + (k++ - 0.5) * 40));
+      if (Math.abs(surfaceBelow(g.L, px, y) - y) > 1) px = x; // no ground there: in with the others
       Object.assign(p, { x: px, y, vx: 0, vy: 0, onGround: true, car: 0, dash: 0, surf: 0, mirage: null });
       if (p.state === 'ko') continue;
       setState(p, 'idle');
@@ -1877,7 +1880,7 @@
       trickDone(g, i, T.to, T.y - 60);
     },
     torches(g, T, t, p, i) {
-      const box = !t.done && attackBox(p);
+      const box = !t.done && p.box; // (interact worked it out; doing it again would let a flip hit twice over)
       if (!box) return;
       T.at.forEach((x, k) => {
         if (t.lit.includes(k) || !overlap(box.x0, box.y0, box.x1, box.y1, x - 16, T.y - 70, x + 16, T.y)) return;
@@ -2299,7 +2302,9 @@
 
   function spawnEnemy(g, def) {
     const c = CREATURES[def.type];
-    const y = def.y !== undefined ? def.y : surfaceBelow(g.L, def.x, -100);
+    // Never up on a hidden platform: standing in mid-air would give it away.
+    const seen = { solids: g.L.solids, platforms: g.L.platforms.filter((p) => !p.hidden) };
+    const y = def.y !== undefined ? def.y : surfaceBelow(seen, def.x, -100);
     const e = {
       id: g.nextId++, type: def.type, x: def.x, y, vx: 0, vy: 0, onGround: !c.flying,
       facing: -1, state: c.kind === 'flyer' ? 'hover' : 'idle', t: (g.nextId * 37) % 60,
@@ -2892,7 +2897,7 @@
           e.facing = toward;
           if (e.state === 'leap') {
             e.vy = -17;
-            const flight = (2 * 17) / GRAVITY;
+            const flight = (2 * 17) / (GRAVITY * (g.L.gravity || 1)); // on the moon he's up there longer
             const land = Math.max(arenaLeft(g, e), Math.min(arenaRight(g, e), tx));
             e.vx = (land - e.x) / flight;
           } else {

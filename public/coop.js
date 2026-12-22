@@ -382,6 +382,8 @@
       } else if (--c.rest <= 0) {
         // Somebody's wandered off, and it's all to do again: wait for them.
         if (c.n === c.goal && (!by[0] || !by[1])) { c.going = false; return false; }
+        // And if they've swapped ends, whoever's at each has it now.
+        if (c.n === c.goal) c.owner = [by[0].i, by[1].i];
         c.lit = tools.rand(g) < 0.5 ? 0 : 1;
         c.left = 70 + c.n * 8;
         say(g, 'coopLight', { x: xs[c.lit], y: GROUND_Y - 70 });
@@ -403,7 +405,9 @@
       g.score += REWARD;
     }
     say(g, 'coopDone', { x: c.x, y: GROUND_Y - 120, kind: c.kind, reward: REWARD, stars: g.stars.length });
-    tools.collect(g, up[0].p, up[0].i, { type: 'life', x: c.x, y: GROUND_Y - 60 });
+    // (Nobody need be on their feet: the snowball rolls on by itself.)
+    const i = up.length ? up[0].i : g.players.findIndex((p) => !p.left);
+    tools.collect(g, g.players[i], i, { type: 'life', x: c.x, y: GROUND_Y - 60 });
     for (let k = 0; k < 11; k++) {
       const u = k / 10 - 0.5;
       const heart = k === 2 || k === 8;
