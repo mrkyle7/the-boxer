@@ -33,7 +33,7 @@
   const CHALLENGES = [
     { kind: 'bell', x: 1750, goal: 6, title: 'The shy flower', hint: 'One stands on a pad to open the flower, the other punches the bell' },
     { kind: 'lanterns', x: 4170, goal: 3, title: 'Ghost lanterns', hint: 'A lantern each: count to three and punch them at the same time' },
-    { kind: 'snowball', x: 5870, goal: 1, title: 'Snowball bowling', hint: 'It’s too heavy for one: get behind it and push together' },
+    { kind: 'snowball', x: 6240, goal: 1, title: 'Snowball bowling', hint: 'It’s too heavy for one: get behind it and push together' },
     { kind: 'seesaw', x: 4020, goal: 3, title: 'The lava seesaw', hint: 'One stands on the low end, the other jumps onto the high end. Grab the gems!' },
     { kind: 'pharaoh', x: 1720, goal: 5, title: 'Pharaoh says', hint: 'A pad each: both do the move the pharaoh shows you' },
     { kind: 'volley', x: 6060, goal: 8, title: 'Beach volley', hint: 'Punch the ball to each other, and don’t let it touch the sand' },
@@ -198,7 +198,7 @@
       const reach = r * 0.85 + HW;
       for (const { p } of up) {
         // In the way of it, and not up on top or jumping over.
-        if (p.car > 0 || p.y < GROUND_Y - 2 * r + 20 || Math.abs(p.x - c.bx) > reach + 1) continue;
+        if (p.car > 0 || p.surf > 0 || p.y < GROUND_Y - 2 * r + 20 || Math.abs(p.x - c.bx) > reach + 1) continue;
         const left = p.x < c.bx;
         p.x = c.bx + (left ? -reach : reach);
         if (left && p.held.right && p.onGround) pushing++;
