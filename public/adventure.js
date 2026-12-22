@@ -174,6 +174,40 @@
   const CODE_MAX = Math.max(...Object.keys(CODES).map((c) => c.length));
   // Harrison picks one of these at random.
   const HARRISON_POOL = Object.keys(CODES).filter((c) => !['harrison', 'boat', 'swim', 'supercalifragilisticexpialidocious'].includes(c));
+  // Each level also has a code of its own that only works there. They're a
+  // secret (so not in the README): something in one of the level's secret
+  // rooms spells it out when you whack it, and whoever lives in the others
+  // drops a hint. `thing` is what to whack.
+  const LEVEL_CODES = {
+    meadow: { word: 'swarm', thing: 'hive' },
+    forest: { word: 'pumpkin', thing: 'lantern' },
+    snow: { word: 'avalanche', thing: 'snowglobe' },
+    volcano: { word: 'eruption', thing: 'volcano' },
+    desert: { word: 'mirage', thing: 'lamp' },
+    beach: { word: 'cowabunga', thing: 'surfboard' },
+    candy: { word: 'gobstopper', thing: 'machine' },
+    moon: { word: 'blackhole', thing: 'computer' },
+  };
+  const CLUE_HITS = 5; // at most this many whacks to spell a word
+  const CLUE_X = 500; // where the thing stands in its room
+  const STING_EVERY = 24;
+  const STING_DAMAGE = 3;
+  const STING_RANGE = 420;
+  const SCARE_TICKS = 6 * TICK_RATE;
+  const BOSS_SCARE = 2.5 * TICK_RATE;
+  const AVALANCHE_DAMAGE = 25;
+  const AVALANCHE_SPEED = 11;
+  const ERUPT_WARN = 40;
+  const ERUPT_DAMAGE = 25;
+  const SURF_TICKS = 3 * TICK_RATE;
+  const SURF_SPEED = 9;
+  const SURF_H = 70; // how high up the wave you ride
+  const SURF_DAMAGE = 25;
+  const GOB_TICKS = 6 * TICK_RATE;
+  const GOB_R = 26;
+  const GOB_DAMAGE = 12;
+  const HOLE_TICKS = 4 * TICK_RATE;
+  const HOLE_BOSS_DAMAGE = 5; // every half a second
   const GIANT_DAMAGE = 1.25;
   const GIANT_REACH = 1.4;
   const TURBO_SPEED = 1.6; // grandpa
@@ -1003,6 +1037,7 @@
       piece: null, chess: 0, pawnHits: 0, dragon: 0, fireCool: 0, love: 0, hugging: 0, hugged: [],
       moustache: false, nap: 0, dash: 0, dashKind: null, dashTarget: null, car: 0, carHits: [],
       clown: 0, piano: 0, boat: false, swim: false, flipFrom: 0, vaultTo: 0,
+      swarm: 0, stingAt: null, pumpkin: 0, mirage: null, surf: 0, surfHits: [],
     };
   }
 
@@ -1099,6 +1134,9 @@
     g.secretWays = shuffle([...Array(L.ways).keys()]).slice(0, n); // room k's way in is secretWays[k]
     g.roomNpcs = shuffle(ROOM_NPCS).slice(0, n);
     g.goldenRoom = Math.floor(rand(g) * n);
+    // The thing that spells out the level's own code is never in with the glove.
+    g.clueRoom = (g.goldenRoom + 1) % n;
+    g.clueShown = 0; // letters of it spelt out so far
     for (const pk of L.pickups) if (pk.type === 'golden' && pk.room !== g.goldenRoom) g.taken.push(pk.id);
     g.trick = newTrick(g);
     const live = g.players.filter((p) => !p.left);
@@ -1138,7 +1176,8 @@
     const k = String(key || '').toLowerCase();
     if (!/^[a-z]$/.test(k)) return;
     p.typed = (p.typed + k).slice(-CODE_MAX);
-    const done = Object.keys(CODES).find((c) => p.typed.endsWith(c));
+    const secret = LEVEL_CODES[g.L.theme].word;
+    const done = [...Object.keys(CODES), secret].find((c) => p.typed.endsWith(c));
     if (done) {
       p.typed = '';
       p.typing = '';
@@ -1146,7 +1185,9 @@
       return;
     }
     p.typing = '';
-    for (const c of Object.keys(CODES)) {
+    // The level's own code only shows going in once it's been spelt out for
+    // you: otherwise you could find it by trying letters.
+    for (const c of clueDone(g) ? [...Object.keys(CODES), secret] : Object.keys(CODES)) {
       for (let n = Math.min(c.length - 1, p.typed.length); n > p.typing.length; n--) {
         if (p.typed.endsWith(c.slice(0, n))) { p.typing = c.slice(0, n); break; }
       }
@@ -1170,7 +1211,7 @@
   }
 
   const down = (p) => p.out || p.state === 'ko';
-  const busy = (p) => p.nap > 0 || p.car > 0 || p.dash > 0 || p.clown > 0 || p.piano > 0;
+  const busy = (p) => p.nap > 0 || p.car > 0 || p.surf > 0 || p.dash > 0 || p.clown > 0 || p.piano > 0;
 
   function canAct(p) {
     if (busy(p)) return false;
@@ -1201,7 +1242,7 @@
 
   /** Out of harm's way: mid-flip, in a car, invincible, a king. */
   function shielded(p) {
-    return p.invincible > 0 || p.car > 0 || p.piece === 'king' || flying(p);
+    return p.invincible > 0 || p.car > 0 || p.surf > 0 || p.piece === 'king' || flying(p);
   }
 
   function stepPlayer(g, p, i) {
@@ -1282,7 +1323,7 @@
     // Holes fill with water in a flood: you float back up and can swim over.
     if (g.flood > 0 && p.y > GROUND_Y + 30) p.vy = Math.min(p.vy, -2);
     if (p.dropping) p.dropping--;
-    moveBody(L, p, PLAYER_HW, PLAYER_H);
+    if (p.surf > 0) stepSurf(g, p, i); else moveBody(L, p, PLAYER_HW, PLAYER_H);
     if (p.onGround) {
       p.coyote = COYOTE;
       if (footing(L, p.x - PLAYER_HW, p.y) && footing(L, p.x + PLAYER_HW, p.y)) p.safeX = p.x;
@@ -1565,7 +1606,7 @@
     for (const p of g.players) {
       if (p.out) continue;
       const px = Math.max(g.camX + 40, Math.min(g.camX + VIEW_W - 40, x + (k++ - 0.5) * 40));
-      Object.assign(p, { x: px, y, vx: 0, vy: 0, onGround: true, car: 0, dash: 0 });
+      Object.assign(p, { x: px, y, vx: 0, vy: 0, onGround: true, car: 0, dash: 0, surf: 0, mirage: null });
       if (p.state === 'ko') continue;
       setState(p, 'idle');
     }
@@ -1584,6 +1625,182 @@
       } else {
         g.events.push({ type: 'rockHit', x: r.x, y: r.y - 28, kind: r.kind });
       }
+    }
+  }
+
+  // ---- Each level's own code ------------------------------------------------
+
+  const clueDone = (g) => g.clueShown >= LEVEL_CODES[g.L.theme].word.length;
+
+  /** The thing in the secret room: every whack shakes a bit more of the word out. */
+  function hitClue(g, p, i, box) {
+    if (!g.inRoom || g.inRoom.room !== g.clueRoom || clueDone(g) || p.hits.includes('clue')) return;
+    const x = g.L.rooms[g.clueRoom].x0 + CLUE_X;
+    if (!overlap(box.x0, box.y0, box.x1, box.y1, x - 32, GROUND_Y - 90, x + 32, GROUND_Y)) return;
+    p.hits.push('clue');
+    const { word } = LEVEL_CODES[g.L.theme];
+    g.clueShown = Math.min(word.length, g.clueShown + Math.ceil(word.length / CLUE_HITS));
+    g.events.push({ type: 'clue', x, y: GROUND_Y - 60, ...(clueDone(g) ? { word } : {}) });
+  }
+
+  /** The top of the solid ground at x (over a hole, where it would have been). */
+  function groundTop(L, x) {
+    let y = Infinity;
+    for (const s of L.solids) if (x >= s.x && x <= s.x + s.w) y = Math.min(y, s.y);
+    return y === Infinity ? GROUND_Y : y;
+  }
+
+  const onSolid = (L, x) => [-PLAYER_HW, PLAYER_HW].every((d) => L.solids.some((s) => x + d >= s.x && x + d <= s.x + s.w));
+
+  /** The level's own code: sets it off. False if it can't be done just now. */
+  function levelCheat(g, i, what) {
+    const p = g.players[i];
+    const shot = (type, x, y, more) => g.projectiles.push({ id: g.nextId++, type, mine: true, owner: i, x, y, vx: 0, vy: 0, t: 0, hit: [], ...more });
+    switch (what) {
+      case 'swarm':
+        p.swarm = POWER_TICKS;
+        break;
+      case 'pumpkin':
+        p.pumpkin = SCARE_TICKS;
+        for (const e of enemiesOnScreen(g)) e.scared = isBoss(e) ? BOSS_SCARE : SCARE_TICKS;
+        break;
+      case 'avalanche': {
+        const x = p.facing > 0 ? g.camX - 60 : g.camX + VIEW_W + 60;
+        shot('avalanche', x, groundTop(g.L, x), { vx: p.facing * AVALANCHE_SPEED });
+        break;
+      }
+      case 'eruption': {
+        const at = enemiesOnScreen(g).sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x)).slice(0, 6);
+        const hit = []; // shared: standing close together doesn't make it hurt more
+        for (const e of at) shot('eruption', e.x, groundTop(g.L, e.x), { target: e.id, hit });
+        if (!at.length) for (const d of [150, 270, 390]) shot('eruption', p.x + p.facing * d, groundTop(g.L, p.x + p.facing * d), { hit });
+        break;
+      }
+      case 'mirage':
+        p.mirage = { x: p.x, y: p.y, facing: p.facing, t: POWER_TICKS };
+        break;
+      case 'cowabunga':
+        if (busy(p)) return false;
+        p.surf = SURF_TICKS;
+        p.surfHits = [];
+        setState(p, 'idle');
+        break;
+      case 'gobstopper':
+        shot('gobstopper', p.x, p.y - 80, { vx: p.facing * 9, vy: -8 });
+        break;
+      case 'blackhole':
+        shot('blackhole', Math.max(g.camX + 80, Math.min(g.camX + VIEW_W - 80, p.x + p.facing * 260)), p.y - 170, {});
+        break;
+    }
+    return true;
+  }
+
+  /** The bees, the pumpkin and the mirage, tick by tick. */
+  function tickLevelPowers(g, p, i) {
+    if (p.swarm > 0 && --p.swarm % STING_EVERY === 0) {
+      const e = nearestEnemy(g, p.x, STING_RANGE);
+      p.stingAt = e ? { x: e.x, y: e.y - sizeOf(e).h / 2 } : null;
+      if (e) hurtEnemy(g, e, STING_DAMAGE, 0, 0, i, true, true);
+    }
+    if (p.pumpkin > 0) {
+      p.pumpkin--;
+      // Anything that turns up while it's on gets a fright too.
+      for (const e of enemiesOnScreen(g)) if (!isBoss(e)) e.scared = Math.max(e.scared || 0, p.pumpkin);
+    }
+    if (p.mirage && --p.mirage.t <= 0) p.mirage = null;
+  }
+
+  /** Riding the wave: over the holes and up the steps, sweeping creatures along. */
+  function stepSurf(g, p, i) {
+    if (p.car > 0 || p.dash > 0) { p.surf = 0; return; }
+    p.surf--;
+    p.x += p.facing * SURF_SPEED;
+    p.vx = 0;
+    p.vy = 0;
+    p.onGround = false;
+    const ride = Math.min(groundTop(g.L, p.x), groundTop(g.L, p.x + p.facing * 40)) - SURF_H;
+    p.y += (ride - p.y) * 0.25;
+    for (const e of g.enemies) {
+      if (e.dead || e.hidden || p.surfHits.includes(e.id)) continue;
+      const s = sizeOf(e);
+      if (!overlap(p.x - 70, p.y - 80, p.x + 70, p.y + SURF_H + 10, e.x - s.hw, e.y - s.h, e.x + s.hw, e.y)) continue;
+      p.surfHits.push(e.id);
+      hurtEnemy(g, e, SURF_DAMAGE, p.facing, 16, i, true);
+    }
+    // At the edge of the screen it turns back; it never drops you in a hole.
+    if (p.x <= g.camX + PLAYER_HW + 6) p.facing = 1;
+    if (p.x >= g.camX + VIEW_W - PLAYER_HW - 6) p.facing = -1;
+    if (p.surf === 0 && !onSolid(g.L, p.x)) p.surf = 1;
+  }
+
+  const LEVEL_SHOTS = ['avalanche', 'eruption', 'gobstopper', 'blackhole'];
+
+  /** The avalanche, the eruptions, the gobstopper and the black hole. */
+  function stepLevelShot(g, pr) {
+    const live = enemiesOnScreen(g);
+    const touching = (e, x0, y0, x1, y1) => {
+      const s = sizeOf(e);
+      return overlap(x0, y0, x1, y1, e.x - s.hw, e.y - s.h, e.x + s.hw, e.y);
+    };
+    if (pr.type === 'avalanche') {
+      pr.x += pr.vx;
+      pr.y += (groundTop(g.L, pr.x) - pr.y) * 0.3;
+      for (const e of live) {
+        if (pr.hit.includes(e.id) || !touching(e, pr.x - 60, pr.y - 170, pr.x + 60, pr.y + 20)) continue;
+        pr.hit.push(e.id);
+        hurtEnemy(g, e, AVALANCHE_DAMAGE, Math.sign(pr.vx), 6, pr.owner, true);
+        if (!e.dead) { e.frozen = FREEZE_TICKS / 2; e.vx = 0; }
+      }
+      pr.gone = pr.vx > 0 ? pr.x > g.camX + VIEW_W + 90 : pr.x < g.camX - 90;
+    } else if (pr.type === 'eruption') {
+      const e = live.find((q) => q.id === pr.target);
+      if (e && pr.t < ERUPT_WARN - 10) { pr.x = e.x; pr.y = groundTop(g.L, e.x); }
+      if (pr.t === ERUPT_WARN) {
+        for (const q of live) {
+          if (pr.hit.includes(q.id) || !touching(q, pr.x - 40, -100, pr.x + 40, pr.y + 20)) continue;
+          pr.hit.push(q.id);
+          hurtEnemy(g, q, ERUPT_DAMAGE, 0, 0, pr.owner, true);
+          if (!q.dead) { q.burning = BURN_TICKS; q.burnBy = pr.owner; }
+        }
+        g.events.push({ type: 'erupt', x: pr.x, y: pr.y });
+      }
+      pr.gone = pr.t > ERUPT_WARN + 35;
+    } else if (pr.type === 'gobstopper') {
+      pr.vy += 0.5;
+      pr.x += pr.vx;
+      pr.y += pr.vy;
+      const lo = g.camX + GOB_R;
+      const hi = g.camX + VIEW_W - GOB_R;
+      const floor = groundTop(g.L, pr.x) - GOB_R;
+      const bounced = pr.x < lo || pr.x > hi || pr.y > floor;
+      if (pr.x < lo) { pr.x = lo; pr.vx = Math.abs(pr.vx); }
+      if (pr.x > hi) { pr.x = hi; pr.vx = -Math.abs(pr.vx); }
+      if (pr.y > floor) { pr.y = floor; pr.vy = -13; }
+      if (bounced) g.events.push({ type: 'gobBounce', x: pr.x, y: pr.y });
+      for (const e of live) {
+        if ((pr.hit[e.id] || 0) > pr.t || !touching(e, pr.x - GOB_R, pr.y - GOB_R, pr.x + GOB_R, pr.y + GOB_R)) continue;
+        pr.hit[e.id] = pr.t + 40;
+        pr.layer = (pr.layer || 0) + 1; // a new colour underneath
+        hurtEnemy(g, e, GOB_DAMAGE, Math.sign(pr.vx), 8, pr.owner, true, isBoss(e));
+      }
+      pr.gone = pr.t > GOB_TICKS;
+    } else if (pr.type === 'blackhole') {
+      const pull = (d) => Math.max(-7, Math.min(7, d * 0.08));
+      const last = pr.t >= HOLE_TICKS;
+      for (const e of live) {
+        if (isBoss(e)) {
+          // Too big to fall in, but it doesn't enjoy it.
+          if (pr.t % 30 === 0) hurtEnemy(g, e, HOLE_BOSS_DAMAGE, 0, 0, pr.owner, true, true);
+          continue;
+        }
+        e.sucked = 2;
+        e.vx = 0;
+        e.vy = 0;
+        e.x += pull(pr.x - e.x);
+        e.y += pull(pr.y + sizeOf(e).h / 2 - e.y);
+        if (last && Math.hypot(e.x - pr.x, e.y - pr.y) < 120) hurtEnemy(g, e, 999, 0, 0, pr.owner, true);
+      }
+      if (last) { pr.gone = true; g.events.push({ type: 'holeShut', x: pr.x, y: pr.y }); }
     }
   }
 
@@ -1636,7 +1853,7 @@
       p.y = top;
       p.vy = BOUNCE_V;
       t.n = g.tick;
-      g.events.push({ type: 'boing', i, x: T.x, y: top });
+      g.events.push({ type: 'flowerBounce', i, x: T.x, y: top });
       if (t.done) return;
       for (let k = 0; k < 9; k++) {
         g.extra.push({ id: `t${g.nextId++}`, type: k === 4 ? 'heart' : 'coin', x: T.x + (k - 4) * 32, y: 40 + Math.abs(k - 4) * 14 });
@@ -1749,6 +1966,7 @@
     for (const k of ['giant', 'invisible', 'turbo', 'shoes', 'spiky', 'vampire', 'lion', 'sword', 'dragon', 'love', 'fireCool']) {
       if (p[k] > 0) p[k]--;
     }
+    tickLevelPowers(g, p, i);
     if (p.chess > 0 && --p.chess === 0) p.piece = null;
     if (p.nap > 0) { p.nap--; if (p.state !== 'ko') { p.state = 'idle'; p.vx = 0; } }
     if (p.hugging > 0) p.hugging--;
@@ -1820,7 +2038,8 @@
   /** What each code does in the adventure (the ring's, turned on creatures). */
   function cheat(g, i, code) {
     const p = g.players[i];
-    let what = CODES[code];
+    const own = LEVEL_CODES[g.L.theme].word === code;
+    let what = own ? code : CODES[code];
     if (!p || !what) return;
     if (what === 'harrison') {
       code = HARRISON_POOL[Math.floor(rand(g) * HARRISON_POOL.length)];
@@ -1831,6 +2050,7 @@
     const ev = { type: 'cheat', i, code, what };
     const moveCode = ['flip', 'vault', 'dance', 'cartwheel', 'fart', 'luna'].includes(what);
     if (moveCode && (busy(p) || p.state === 'hitstun')) return;
+    if (own && !levelCheat(g, i, what)) return;
     switch (what) {
       case 'flip':
         setState(p, 'attack', 'flip');
@@ -2087,6 +2307,15 @@
   function nearestPlayer(g, x, y = 0) {
     let best = null;
     let bestD = Infinity;
+    // A mirage fools the lot of them: it's all they can see.
+    const seen = g.players.map((p) => !down(p) && p.mirage);
+    if (seen.some(Boolean)) {
+      seen.forEach((m, i) => {
+        const d = m ? Math.abs(m.x - x) + Math.abs(m.y - y) * 0.3 : Infinity;
+        if (d < bestD) { bestD = d; best = { p: m, i, d }; }
+      });
+      return best;
+    }
     g.players.forEach((p, i) => {
       if (down(p) || p.invisible > 0) return; // they can't see Kyle
       const d = Math.abs(p.x - x) + Math.abs(p.y - y) * 0.3;
@@ -2108,7 +2337,7 @@
   const helpless = (g, e) => e.frozen > 0 || e.asleep > 0 || e.cuddled > 0 || (g.flood > 0 && !CREATURES[e.type].flying && !isBoss(e));
 
   /** Can it hurt you just by touching you? */
-  const harmful = (g, e) => !e.dead && !helpless(g, e) && e.confused <= 0 && !(e.hurt > 6 && !isBoss(e));
+  const harmful = (g, e) => !e.dead && !helpless(g, e) && e.confused <= 0 && !(e.scared > 0) && !(e.sucked > 0) && !(e.hurt > 6 && !isBoss(e));
 
   function stepStatus(g, e) {
     if (e.frozen > 0) e.frozen--;
@@ -2117,6 +2346,8 @@
     if (e.confused > 0) e.confused--;
     if (e.asleep > 0) e.asleep--;
     if (e.pulled > 0) e.pulled--;
+    if (e.scared > 0) e.scared--;
+    if (e.sucked > 0) e.sucked--;
     if (e.cuddled > 0 && --e.cuddled === 0) {
       // The cuddle's over: Mummy keeps some of its health.
       const p = g.players[e.cuddledBy];
@@ -2155,7 +2386,10 @@
     const near = target && Math.abs(tdx) < 560;
     const toward = tdx >= 0 ? 1 : -1;
 
-    if (helpless(g, e) || e.pulled > 0) {
+    if (e.sucked > 0) {
+      e.vx = 0;
+      e.vy = 0;
+    } else if (helpless(g, e) || e.pulled > 0) {
       e.vx = 0;
       if (g.flood > 0 && !c.flying && !isBoss(e)) {
         // Bobbing about on the surface.
@@ -2176,6 +2410,15 @@
         if (e.t % 50 === 0) e.facing = -e.facing;
         if (isBoss(e)) e.vx = e.facing * 1.5; else walker(g, e, 1, e.facing || 1);
       }
+    } else if (e.scared > 0 && c.kind !== 'leaper') {
+      // Frightened out of its wits: runs for it (a boss just stands there shaking).
+      e.spiky = false;
+      e.shelled = false;
+      const from = nearestPlayer(g, e.x, e.y);
+      const away = from && from.p.x > e.x ? -1 : 1;
+      e.facing = away;
+      e.vx = isBoss(e) || (!c.flying && !footing(g.L, e.x + away * (sizeOf(e).hw + 6), e.y)) ? 0 : away * 3.2;
+      if (c.flying) e.vy = 0;
     } else if (c.kind === 'hopper') {
       if (e.onGround) {
         e.vx = 0;
@@ -2868,7 +3111,7 @@
       const px1 = p.x + PLAYER_HW;
       const py0 = p.y - PLAYER_H;
       const stopped = g.stopped > 0;
-      if (box) hitRocks(g, p, i, box);
+      if (box) { hitRocks(g, p, i, box); hitClue(g, p, i, box); }
 
       for (const e of g.enemies) {
         if (e.dead || e.hidden) continue;
@@ -2883,7 +3126,7 @@
           playerHits(g, p, i, e, box);
           if (e.dead) continue;
         }
-        if (p.invisible > 0 || p.car > 0 || flying(p)) continue; // walks (drives, flips) right through
+        if (p.invisible > 0 || p.car > 0 || p.surf > 0 || flying(p)) continue; // walks (drives, flips) right through
         if (!overlap(px0, py0, px1, p.y, ex0, ey0, ex1, e.y)) continue;
         // Landing on its head.
         const stomp = p.vy > 0 && p.prevY !== undefined && p.prevY <= ey0 + 14;
@@ -3043,6 +3286,7 @@
     for (const pr of g.projectiles) {
       if (frozenWorld && !pr.mine) continue;
       pr.t++;
+      if (LEVEL_SHOTS.includes(pr.type)) { stepLevelShot(g, pr); continue; }
       if (pr.warn > 0) {
         // Hanging up there, shaking, before it drops.
         if (--pr.warn === 0) pr.vy = 2;
@@ -3196,6 +3440,10 @@
       secretWays: g.secretWays,
       roomNpcs: g.roomNpcs,
       revealed: g.revealed,
+      // The thing to whack in this room (if it's the one), and the letters out of it so far.
+      clueDone: clueDone(g),
+      clue: g.inRoom && g.inRoom.room === g.clueRoom
+        ? { shown: LEVEL_CODES[g.L.theme].word.slice(0, g.clueShown), of: LEVEL_CODES[g.L.theme].word.length } : null,
       trick: g.trick,
       inRoom: g.inRoom ? g.inRoom.room : null,
       golden: g.golden.length,
@@ -3207,15 +3455,16 @@
         vampire: p.vampire, lion: p.lion, sword: p.sword, piece: p.piece, chess: p.chess, dragon: p.dragon,
         love: p.love, hug: p.hugging > 0, moustache: p.moustache, nap: p.nap, invincible: p.invincible,
         gold: !!p.gold, dash: p.dash, dashKind: p.dashKind, car: p.car, clown: p.clown, piano: p.piano, boat: p.boat, swim: p.swim,
+        swarm: p.swarm, stingAt: p.swarm > 0 ? p.stingAt : null, pumpkin: p.pumpkin, mirage: p.mirage, surf: p.surf,
         stats: p.stats,
       })),
       enemies: g.enemies.map((e) => ({
         id: e.id, type: e.type, x: r1(e.x), y: r1(e.y), facing: e.facing, state: e.state, t: e.t,
         hp: e.hp, maxHp: e.maxHp, hurt: e.hurt, dead: e.dead, ...(e.hidden ? { hidden: true } : {}), spiky: e.spiky, shelled: e.shelled, angry: !!e.angry,
         frozen: e.frozen, asleep: e.asleep > 0, sticky: e.sticky, shrunk: e.shrunk, confused: e.confused,
-        cuddled: e.cuddled, burning: e.burning, poison: e.poison, pie: e.pieFlavour,
+        cuddled: e.cuddled, burning: e.burning, scared: e.scared > 0, poison: e.poison, pie: e.pieFlavour,
       })),
-      projectiles: g.projectiles.map((pr) => ({ id: pr.id, type: pr.type, x: r1(pr.x), y: r1(pr.y), t: pr.t, warn: pr.warn || 0, dir: Math.sign(pr.vx), ...(pr.gravity ? { thrown: true } : {}) })),
+      projectiles: g.projectiles.map((pr) => ({ id: pr.id, type: pr.type, x: r1(pr.x), y: r1(pr.y), t: pr.t, warn: pr.warn || 0, dir: Math.sign(pr.vx), ...(pr.gravity ? { thrown: true } : {}), ...(pr.layer ? { layer: pr.layer } : {}) })),
       pickups: g.L.pickups.filter((pk) => near(pk.x) && !g.taken.includes(pk.id)).map((pk) => pk.id),
       extra: g.extra.filter((pk) => near(pk.x)),
       fists: g.fists.map((f) => ({ id: f.id, x: r1(f.x), t: f.t })),
@@ -3230,6 +3479,7 @@
     GUARD_HITS, GUARD_WINDOW, GUARD_TICKS, SHOVE_TICKS, SHOVE_RANGE, SHOVE_DAMAGE,
     KO_TICKS, READY_TICKS, BOSS_INTRO_TICKS, CLEARED_TICKS, END_TICKS, HEART_HEAL, COIN_SCORE, STOMP_DAMAGE,
     CHARGE_DAMAGE, WAVE_DAMAGE, BOULDER_DAMAGE, SHOT_DAMAGE, BLOCK_SHARE, DROP_EVERY,
+    LEVEL_CODES, CLUE_HITS, CLUE_X, SURF_H, ERUPT_WARN, HOLE_TICKS, SCARE_TICKS,
     CODES, POWER_TICKS, FIST_WARN, FIST_DAMAGE, CAR_DAMAGE, RUGBY_DAMAGE, FREEZE_TICKS, PIANO_TICKS, JUGGLE_TICKS,
     SNACK_HEAL, CUDDLE_STEAL, LOVE_RADIUS, PIE_DAMAGE, POISON_DAMAGE, POISON_EVERY, STOP_TICKS, FLOOD_TICKS, CHESS, PIECES,
     ROCK_HITS, IDLE_TICKS, WAIT_TICKS, RUB_TICKS, DIGS, SWEETS, JAR_Y, FLOWER_H, PAD_W, snowballR, GOLD_DAMAGE, ROOM_X, FLYER_TIRED, FLYER_DAZED,
