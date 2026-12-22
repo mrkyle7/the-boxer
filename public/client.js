@@ -2,6 +2,7 @@
   'use strict';
 
   const G = window.BoxerGame;
+  const FX = window.BoxerFx;
   // The canvas is 1000 x 560, except for the ring on a phone: held upright it
   // gets a tall layout so the ring can fill the width, and held sideways a
   // short one so the ring can fill the height (see chooseLayout).
@@ -354,8 +355,20 @@
   const effects = [];
   const texts = [];
   let banner = null;
+  const bursts = [];
   let shake = 0;
   let flash = 0;
+
+  // Hit-stop: a heavy blow holds the picture still for a moment. Only the
+  // picture: the fight itself, and what you press, carry on underneath.
+  let stopSnap = null;
+  let stopUntil = 0;
+  function hitStop(ms) {
+    const now = performance.now();
+    if (FX.calm() || now < stopUntil + 250) return;
+    stopSnap = snap;
+    stopUntil = now + ms;
+  }
 
   function announce(text, life, color, sub) {
     banner = { text, sub: sub || '', life, max: life, color };
@@ -389,7 +402,29 @@
   function floatText(x, y, text, color, size) {
     if (text === '-0') return; // during Edward's secret pause hits do nothing, quietly
     const scale = mode === 'ring' ? 0.7 : 1;
-    texts.push({ x, y, text, color, size: Math.round((size || 22) * scale), life: 50 });
+    texts.push({ x, y: y + 24, text: text.toUpperCase(), color, size: Math.round((size || 22) * scale), age: 0, life: 58 });
+  }
+
+  /** What a blow looks like: a burst the way it was going, a squashed fighter, and a held picture if it's a big one. */
+  function impact(e, attacker, x, y) {
+    if (e.type === 'hit' && !e.damage) return;
+    const now = performance.now();
+    const from = targetPos(attacker, e.height);
+    const to = targetPos(e.target, e.height);
+    const ring = mode === 'ring';
+    const dir = attacker === e.target ? -Math.PI / 2
+      : ring && !flatScene() ? Math.atan2(to.y - from.y, to.x - from.x)
+        : (to.x >= from.x ? 0 : Math.PI) + (e.height === 'body' ? 0.12 : -0.18) * (to.x >= from.x ? 1 : -1);
+    const heavy = e.type === 'guardbreak' || e.move === 'kick' || e.counter || e.damage >= 14;
+    const size = (heavy ? 34 : 21) * (ring && !flatScene() ? 0.55 : flatScene() ? 0.8 : 1);
+    FX.burst(bursts, x, y, dir, size, e.type === 'guardbreak' ? '#8fc0ff' : e.counter || heavy ? '#ffb52e' : '#ffe27a', now);
+    const d = display && display[e.target];
+    if (d) FX.squash(d, heavy ? 0.13 : 0.07, now);
+    if (heavy && e.height === 'head') {
+      shake = Math.max(shake, 9);
+      hitStop(e.damage >= 14 || e.counter ? 95 : 65);
+    }
+    if (!ring && d) pluckRopes(d.x, heavy ? 7 : 2.5);
   }
 
   function onEvent(e) {
@@ -983,6 +1018,7 @@
     } else {
       hx = p.x - snap.fighters[attacker].facing * 18;
     }
+    if (e.type === 'hit' || e.type === 'guardbreak') impact(e, attacker, hx, p.y);
     if (e.type === 'hit' && e.move === 'vault') {
       sparks(hx, p.y, '#c8a2ff', 30, 8);
       sparks(hx, p.y, '#ffffff', 12, 5);
@@ -1020,7 +1056,7 @@
       sparks(hx, p.y, '#e6f0ff', 16, 6);
       shake = Math.max(shake, 8);
       floatText(p.x, p.y - 40 * up, `-${e.damage}`, '#ffffff', 26);
-      floatText(p.x, p.y - 72 * up, 'Slash!', '#cfd8e3', 24);
+      floatText(p.x, p.y - 82 * up, 'Slash!', '#cfd8e3', 24);
       sound.clang();
       return;
     }
@@ -1028,7 +1064,7 @@
       sparks(hx, p.y, '#f4ead2', 14, 5);
       shake = Math.max(shake, 6);
       floatText(p.x, p.y - 40 * up, `-${e.damage}`, '#ffffff', 24);
-      floatText(p.x, p.y - 72 * up, 'Over the guard!', '#f4ead2', 22);
+      floatText(p.x, p.y - 82 * up, 'Over the guard!', '#f4ead2', 22);
       sound.hit(0.7);
       return;
     }
@@ -1043,7 +1079,7 @@
       sparks(hx, p.y, '#ffb13b', 14, 5);
       shake = Math.max(shake, 7);
       floatText(p.x, p.y - 40 * up, `-${e.damage}`, '#ffffff', 26);
-      floatText(p.x, p.y - 72 * up, 'Swipe!', '#ffb13b', 24);
+      floatText(p.x, p.y - 82 * up, 'Swipe!', '#ffb13b', 24);
       sound.hit(0.8);
       return;
     }
@@ -1053,7 +1089,7 @@
       shake = Math.max(shake, (heavy ? 8 : 3) + (e.height === 'head' ? 2 : 0) + (e.counter ? 4 : 0));
       floatText(p.x, p.y - 40 * up, `-${e.damage}`, '#ffffff', heavy ? 28 : 20);
       const label = e.counter ? 'Counter!' : e.wrongGuard ? 'Wrong guard!' : e.height === 'head' ? 'Head!' : 'Tummy!';
-      floatText(p.x, p.y - 72 * up, label, e.counter || e.wrongGuard ? '#f4c542' : '#ffffff', 22);
+      floatText(p.x, p.y - 82 * up, label, e.counter || e.wrongGuard ? '#f4c542' : '#ffffff', 22);
       sound.hit(heavy ? 1 : 0.55);
     } else if (e.type === 'block') {
       sparks(hx, p.y + 14, '#9cc4ff', 6, 3);
@@ -1816,12 +1852,16 @@
     const z = d.z || 0;
     ctx.translate(x, FLOOR - z);
     const size = d.size || 1;
+    // Squashed by a blow or a landing, and leaning into a punch or a kick.
+    const throwing = f.state === 'attack' && (f.move === 'punch' || f.move === 'kick') ? attackProgress(f, t) : null;
+    const lunge = throwing ? (throwing.phase === 'startup' ? -0.035 * Math.sin(throwing.p * Math.PI) : 0.045 * throwing.p) : 0;
+    const sq = echo ? 0 : FX.squashNow(d, performance.now()) + (d.stretch || 0) + lunge;
     if (size > 1.01 && !echo) giantAura(0, -130 * size, 170 * size, clock, true);
     if (f.spelling && !echo) spellBubble(0, -125 * size, 150 * size, clock);
     if (f.invincible && !echo) invincibleAura(0, -125 * size, 155 * size, clock);
     if (f.love && !echo) loveAura(G.MUMMY_RADIUS, 22, -120, clock, f.love < 40);
     if (f.hug && !echo) hugHearts(0, -150, 70, clock);
-    ctx.scale(size, size);
+    ctx.scale(size * (1 + sq), size * (1 - sq));
     if (f.invisible > 0) {
       // My own Kyle: a faint shimmer, so I know where I am.
       ctx.globalAlpha *= 0.28 + 0.12 * Math.sin(clock * 11);
@@ -1851,6 +1891,23 @@
     }
     if (P.wobble) ctx.rotate(P.wobble);
 
+    if (echo) {
+      drawFighterBody(f, t, clock, P, c, hurt, echo);
+    } else {
+      const box = P.fall || P.spin !== undefined || P.wobble ? [-300, -340, 300, 300]
+        : [f.dragon || f.vampire || f.lion || f.rugby ? -170 : -100, -320, P.kick || f.sword || f.dragon ? 360 : 230, 34];
+      const base = ctx;
+      const put = (art) => {
+        ctx = art;
+        try { drawFighterBody(f, t, clock, P, c, hurt, echo); } finally { ctx = base; }
+      };
+      FX.sprite(base, box, { flash: FX.flashAt(d.hitAt, performance.now()) }, put);
+    }
+    ctx.restore();
+  }
+
+  /** The boxer, in their own frame (see "Fighters" above); drawFighter shades and outlines the lot. */
+  function drawFighterBody(f, t, clock, P, c, hurt, echo) {
     const hipY = -104 + P.crouch;
     const shoulderY = -196 + P.crouch;
     const hipX = P.lean * 0.3;
@@ -1877,7 +1934,6 @@
       chessPiece(f.piece, h, c, hurt, f.chess < 40 && Math.sin(clock * 30) > 0);
       drawArm({ x: h * 0.11, y: -h * 0.42 }, gF, skin, c.glove);
       if (f.sword) sword(gF.x, gF.y, f.state === 'attack' && f.move === 'punch' ? -0.12 : -0.85, 125, f.sword < 40);
-      ctx.restore();
       return;
     }
 
@@ -1958,8 +2014,23 @@
     ctx.lineTo(hipX - 34, hipY + 26);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = c.trim;
-    ctx.fillRect(hipX - 30, hipY - 28, 60, 8);
+    FX.volume(ctx, hipX, hipY, 36, 32);
+    ink();
+    // Creases, and a stripe down the side.
+    ctx.strokeStyle = 'rgba(26,22,74,0.3)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(hipX - 12, hipY - 16);
+    ctx.lineTo(hipX - 17, hipY + 18);
+    ctx.moveTo(hipX + 6, hipY - 14);
+    ctx.lineTo(hipX + 9, hipY + 8);
+    ctx.stroke();
+    ctx.strokeStyle = c.trim;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(hipX + 23, hipY - 18);
+    ctx.lineTo(hipX + 27, hipY + 23);
+    ctx.stroke();
 
     // Torso
     ctx.fillStyle = skin;
@@ -1970,12 +2041,32 @@
     ctx.quadraticCurveTo(shX + 34, shoulderY + 34, hipX + 26, hipY - 22);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-    ctx.lineWidth = 2;
+    FX.volume(ctx, (hipX + shX) / 2, shoulderY + 34, 34, 46);
+    ink();
+    // Chest and stomach muscles.
+    const mx = lerp(shX, hipX, 0.55);
+    ctx.strokeStyle = 'rgba(58,24,40,0.38)';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(shX + 2, shoulderY + 22);
-    ctx.quadraticCurveTo(shX + 14, shoulderY + 30, shX + 22, shoulderY + 22);
+    ctx.moveTo(shX - 10, shoulderY + 23);
+    ctx.quadraticCurveTo(shX - 1, shoulderY + 30, shX + 6, shoulderY + 22);
+    ctx.quadraticCurveTo(shX + 16, shoulderY + 31, shX + 24, shoulderY + 21);
+    ctx.moveTo(mx + 7, shoulderY + 34);
+    ctx.lineTo(hipX + 7, hipY - 32);
+    ctx.moveTo(mx, shoulderY + 43);
+    ctx.lineTo(mx + 15, shoulderY + 43);
+    ctx.moveTo(mx - 1, shoulderY + 54);
+    ctx.lineTo(mx + 14, shoulderY + 54);
     ctx.stroke();
+    ctx.lineCap = 'butt';
+    // The waistband, over the bottom of the torso.
+    ctx.fillStyle = FX.INK;
+    ctx.fillRect(hipX - 32, hipY - 30, 64, 12);
+    ctx.fillStyle = c.trim;
+    ctx.fillRect(hipX - 30, hipY - 28, 60, 8);
+    ctx.fillStyle = 'rgba(26,22,74,0.25)';
+    ctx.fillRect(hipX - 30, hipY - 23, 60, 3);
 
     if (f.rugby) {
       // Lizzie's rugby shirt: hoops in her colour and white, and a collar.
@@ -2001,13 +2092,32 @@
     if (f.lion) lionMane(hx, hy, 34, clock);
     ctx.fillStyle = skin;
     ctx.fillRect(hx - 7, hy + 10, 14, 16);
+    ctx.fillStyle = 'rgba(26,22,74,0.3)'; // the chin's shadow on the neck
+    ctx.fillRect(hx - 7, hy + 16, 14, 8);
+    ctx.fillStyle = skin;
     ctx.beginPath();
     ctx.ellipse(hx, hy, 19, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    FX.volume(ctx, hx, hy, 19, 22);
+    ink(2);
+    ctx.fillStyle = skinDark; // an ear
+    ctx.beginPath();
+    ctx.ellipse(hx - 8, hy + 3, 3, 4.5, -0.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = c.hair;
     ctx.beginPath();
     ctx.ellipse(hx - 3, hy - 9, 19, 14, -0.15, Math.PI, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255,240,205,0.28)'; // a shine on the hair
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(hx - 3, hy - 9, 14, 9, -0.15, Math.PI * 1.15, Math.PI * 1.6);
+    ctx.stroke();
+    ctx.strokeStyle = c.hair; // a brow, set for a fight
+    ctx.beginPath();
+    ctx.moveTo(hx + 4, hy - 9);
+    ctx.lineTo(hx + 15, hy - 6);
+    ctx.stroke();
     ctx.fillStyle = '#111';
     if (f.state === 'ko' || hurt || f.nap || f.asleep) {
       ctx.fillRect(hx + 7, hy - 3, 7, 2);
@@ -2133,7 +2243,7 @@
     if (P.kick) {
       drawLeg({ x: hipX + 10, y: hipY }, feetFront, skin, true);
       ctx.fillStyle = c.trunks;
-      ctx.fillRect(hipX - 4, hipY - 20, 30, 34);
+      ctx.fillRect(hipX - 4, hipY - 18, 30, 32);
     }
 
     // Front arm
@@ -2144,8 +2254,35 @@
       const slashing = f.state === 'attack' && f.move === 'punch';
       sword(gF.x, gF.y, slashing ? -0.12 : -0.85, 125, f.sword < 40);
     }
+  }
 
+  /** Inks the edge of the path just filled. */
+  function ink(width = 2.5) {
+    ctx.strokeStyle = FX.INK;
+    ctx.lineWidth = width;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  /** Strokes the current path as a limb: inked edges, and light along the top left. */
+  function limbStroke(color, width) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = FX.INK;
+    ctx.lineWidth = width + 4;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    const side = ctx.getTransform().a < 0 ? -1 : 1;
+    ctx.save();
+    ctx.translate(-side * width * 0.16, -width * 0.14);
+    for (const [w, a] of [[0.62, 0.09], [0.4, 0.1], [0.18, 0.1]]) {
+      ctx.strokeStyle = `rgba(255,240,205,${a})`;
+      ctx.lineWidth = width * w;
+      ctx.stroke();
+    }
     ctx.restore();
+    ctx.lineJoin = 'miter';
   }
 
   function mix(a, b, k) {
@@ -2160,24 +2297,25 @@
     // A kicking leg is allowed to straighten all the way out.
     const len = kicking ? Math.max(52, Math.hypot(foot.x - hip.x, foot.y - hip.y) / 2 + 1) : 52;
     const knee = limb(hip.x, hip.y, foot.x, foot.y - 6, len, kicking);
-    ctx.strokeStyle = color;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 17;
     ctx.beginPath();
     ctx.moveTo(hip.x, hip.y);
     ctx.lineTo(knee.x, knee.y);
     ctx.lineTo(foot.x, foot.y - 8);
-    ctx.stroke();
+    limbStroke(color, 17);
     if (legShoes) {
       fastShoe(foot.x, foot.y);
       return;
     }
-    ctx.fillStyle = '#1a1a1a';
     ctx.beginPath();
-    ctx.roundRect(foot.x - 12, foot.y - 16, 30, 16, 5);
+    ctx.roundRect(foot.x - 12, foot.y - 22, 21, 22, 4); // a laced boot
+    ctx.roundRect(foot.x - 12, foot.y - 13, 31, 13, 5);
+    ctx.fillStyle = '#221f2e';
     ctx.fill();
     ctx.fillStyle = '#f2f2f2';
-    ctx.fillRect(foot.x - 12, foot.y - 16, 30, 4);
+    ctx.fillRect(foot.x - 12, foot.y - 22, 21, 3.5);
+    ctx.fillRect(foot.x - 11, foot.y - 3, 29, 2.5);
+    ctx.fillStyle = '#c9c9d6';
+    for (const ly of [15, 11]) ctx.fillRect(foot.x + 1, foot.y - ly, 6, 1.4);
   }
   let legShoes = false; // drawing Daddy's fast shoes on these legs
 
@@ -2208,24 +2346,32 @@
   function drawArm(sh, glove, skin, gloveColor, arc) {
     const elbow = limb(sh.x, sh.y, glove.x, glove.y, 60, true);
     if (arc) elbow.y -= arc;
-    ctx.strokeStyle = skin;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 14;
     ctx.beginPath();
     ctx.moveTo(sh.x, sh.y);
     ctx.lineTo(elbow.x, elbow.y);
     ctx.lineTo(glove.x, glove.y);
-    ctx.stroke();
+    limbStroke(skin, 14);
+    // The cuff, then the glove: a fat mitt with a thumb and a wet shine.
+    ctx.fillStyle = '#f2f2f2';
+    ctx.beginPath();
+    ctx.roundRect(glove.x - 16, glove.y - 9, 9, 18, 3);
+    ctx.fill();
+    ink(2);
     ctx.fillStyle = gloveColor;
     ctx.beginPath();
     ctx.ellipse(glove.x + 4, glove.y, 17, 15, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    FX.volume(ctx, glove.x + 4, glove.y, 17, 15, 1.2);
+    ink();
+    ctx.fillStyle = gloveColor;
     ctx.beginPath();
-    ctx.ellipse(glove.x + 8, glove.y - 6, 7, 4, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(glove.x + 2, glove.y + 5, 9, 5.5, 0.35, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#f2f2f2';
-    ctx.fillRect(glove.x - 14, glove.y - 8, 6, 16);
+    ink(1.8);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath();
+    ctx.ellipse(glove.x + 5, glove.y - 8, 6, 2.6, -0.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // ---- Scene -----------------------------------------------------------------
@@ -2339,7 +2485,11 @@
     }
     layer('sideBack', '', drawSideBack);
     drawSideCrowd(clock);
+    drawBeams(clock);
     layer('sideFront', '', drawSideFront);
+    const now = performance.now();
+    ['#e0393f', '#f4f1ea', '#2f6fd8'].forEach((color, k) => FX.drawRope(ctx, backRopes[k], now, 60, 262 + k * 38, W - 60, 262 + k * 38, 4, color, 7));
+    layer('sidePosts', '', drawSidePosts);
   }
 
   function drawSideBack() {
@@ -2362,37 +2512,63 @@
 
   }
 
-  // The crowd's heads, a few shades apiece, so each shade is one path (not
-  // hundreds of separate ones) when they bounce.
-  let crowdGroups = null;
-  function paintSideCrowd(clock) {
-    if (!crowdGroups) {
-      const by = new Map();
-      for (const h of crowd) {
-        const key = Math.round(h.shade / 6);
-        if (!by.has(key)) by.set(key, { color: `rgb(${key * 6},${key * 6 + 3},${key * 6 + 10})`, heads: [] });
-        by.get(key).heads.push(h);
-      }
-      crowdGroups = [...by.values()];
-    }
-    for (const g of crowdGroups) {
-      ctx.fillStyle = g.color;
+  // The crowd is one picture a row, bobbing and swaying; the arms that go up
+  // are drawn over each row, one path a row, so it's cheap to keep them moving.
+  const CROWD_ROWS = 5;
+  const rowOf = (h) => Math.max(0, Math.min(CROWD_ROWS - 1, Math.floor((h.y - 150) / 34)));
+  const crowdRows = Array.from({ length: CROWD_ROWS }, (_, row) => crowd.filter((h) => rowOf(h) === row));
+  const crowdTone = (row, k = 0) => `rgb(${20 + row * 7 + k},${19 + row * 6 + k},${34 + row * 9 + k})`;
+  function paintCrowdRow(row) {
+    for (const h of crowdRows[row]) {
+      const tone = Math.round((h.shade % 6) * 1.6);
+      ctx.fillStyle = crowdTone(row, tone);
       ctx.beginPath();
-      for (const h of g.heads) {
-        const bounce = Math.max(0, Math.sin(clock * 3 + h.phase)) * (crowdHype * 6);
-        ctx.moveTo(h.x + h.r, h.y - bounce);
-        ctx.arc(h.x, h.y - bounce, h.r, 0, Math.PI * 2);
-        ctx.rect(h.x - h.r - 3, h.y + h.r * 0.6 - bounce, h.r * 2 + 6, 40);
-      }
+      ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+      ctx.roundRect(h.x - h.r - 5, h.y + h.r * 0.75, h.r * 2 + 10, 130, 9);
       ctx.fill();
+      // Lit from the ring lights above.
+      ctx.strokeStyle = `rgba(255,226,180,${0.05 + row * 0.022})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.r - 1, Math.PI * 1.1, Math.PI * 1.75);
+      ctx.stroke();
     }
   }
 
   function drawSideCrowd(clock) {
-    // Sitting still (the usual) it's a picture; it only moves when they cheer.
-    if (crowdHype < 0.01) layer('sideCrowd', '', () => paintSideCrowd(0));
-    else paintSideCrowd(clock);
-    if (Math.random() < 0.08 + crowdHype * 0.3) {
+    for (let row = 0; row < CROWD_ROWS; row++) {
+      const bob = Math.sin(clock * (2.2 + row * 0.3) + row * 1.9) * (0.8 + crowdHype * 4);
+      ctx.save();
+      ctx.translate(Math.sin(clock * 0.8 + row) * 1.5, bob);
+      const top = 130 + row * 34;
+      FX.picture(ctx, `crowd${row}`, -20, top, W + 40, 145, 0, (c) => {
+        const saved = ctx;
+        ctx = c;
+        ctx.translate(20, -top);
+        try { paintCrowdRow(row); } finally { ctx = saved; }
+      });
+      // Arms up: a few at a time, and nearly everyone after a big hit.
+      ctx.strokeStyle = crowdTone(row, 9);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 6 + row * 0.6;
+      ctx.beginPath();
+      for (const h of crowdRows[row]) {
+        const mood = Math.sin(clock * 0.35 + h.phase * 9 + h.x * 0.02) * 0.5 + 0.5;
+        const up = clamp01((mood - 0.8 + crowdHype * 0.75) * 5);
+        if (up <= 0) continue;
+        const wave = Math.sin(clock * (5 + (h.phase % 2)) + h.phase * 5) * 5;
+        for (const side of h.phase % 1 > 0.45 ? [-1, 1] : [h.phase % 2 > 1 ? 1 : -1]) {
+          const sx = h.x + side * (h.r + 1);
+          const sy = h.y + h.r + 5;
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + side * 7, sy - 14 * up);
+          ctx.lineTo(sx + side * 5 + wave, sy - (31 + (h.phase % 1) * 6) * up);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (Math.random() < 0.05 + crowdHype * 0.3) {
       flashes.push({ x: Math.random() * W, y: 140 + Math.random() * 150, life: 6 });
     }
     for (let i = flashes.length - 1; i >= 0; i--) {
@@ -2403,7 +2579,59 @@
       ctx.fill();
       if (--fl.life <= 0) flashes.splice(i, 1);
     }
+  }
 
+  /** Beams from the rig above, swinging a little, with dust in them. */
+  function drawBeams(clock) {
+    [[172, 235], [500, 500], [828, 765]].forEach(([x, tx], k) => {
+      FX.beam(ctx, x, 8, tx + Math.sin(clock * 0.25 + k * 2) * 26, 470, k === 1 ? 210 : 130, k === 1 ? '255,242,214' : '255,226,176', 0.15, clock, k === 1 ? 26 : 14);
+    });
+  }
+
+  // The three ropes at the back, and the three across the front.
+  const backRopes = [FX.makeRope(), FX.makeRope(), FX.makeRope()];
+  const frontRopes = [FX.makeRope(), FX.makeRope(), FX.makeRope()];
+  /** Someone's gone into the ropes (or landed hard near them) at x. */
+  function pluckRopes(x, power) {
+    const now = performance.now();
+    const u = (x - 60) / (W - 120);
+    backRopes.forEach((r, k) => r.pluck(u, power * (1 - k * 0.2), now));
+    frontRopes.forEach((r, k) => r.pluck(u, power * (0.5 + k * 0.1), now));
+  }
+  // From above: one a side (left, right, top, bottom).
+  const ringRopes = [FX.makeRope(), FX.makeRope(), FX.makeRope(), FX.makeRope()];
+
+  /**
+   * Canvas that's seen some fights: weave, scuffs, old stains and tape. What
+   * it covers is whatever's clipped; `flat` squashes the marks to lie down.
+   */
+  function scuff(x, y, w, h, flat) {
+    const hash = FX.hash;
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    for (let gy = y; gy < y + h; gy += 4) ctx.fillRect(x, gy, w, 1);
+    ctx.fillStyle = 'rgba(8,16,40,0.05)';
+    for (let gx = x; gx < x + w; gx += 5) ctx.fillRect(gx, y, 1, h);
+    for (let k = 0; k < 16; k++) {
+      const r = 14 + hash(k + 60) * 44;
+      ctx.fillStyle = k % 3 ? `rgba(8,18,40,${0.04 + hash(k) * 0.06})` : 'rgba(255,240,214,0.05)';
+      ctx.beginPath();
+      ctx.ellipse(x + hash(k * 3 + 1) * w, y + hash(k * 5 + 2) * h, r, r * flat, hash(k) * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 70; k++) {
+      const sx = x + hash(k + 11) * w;
+      const sy = y + hash(k * 2 + 17) * h;
+      const len = 8 + hash(k + 31) * 30;
+      const a = hash(k + 41) * Math.PI * 2;
+      ctx.strokeStyle = k % 3 ? `rgba(230,240,250,${0.05 + hash(k) * 0.11})` : `rgba(10,14,30,${0.1 + hash(k) * 0.14})`;
+      ctx.lineWidth = 1 + hash(k + 51) * 2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(sx + Math.cos(a) * len * 0.5 + 4, sy + (Math.sin(a) * len * 0.5 + 5) * flat, sx + Math.cos(a) * len, sy + Math.sin(a) * len * flat);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
   }
 
   function drawSideFront() {
@@ -2422,14 +2650,48 @@
     mg.addColorStop(1, 'rgba(255,255,255,0.06)');
     ctx.fillStyle = mg;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 3;
+    ctx.save();
+    ctx.clip();
+    // Light pooling in the middle.
+    const pool = ctx.createRadialGradient(W / 2, 450, 20, W / 2, 450, 420);
+    pool.addColorStop(0, 'rgba(190,226,238,0.3)');
+    pool.addColorStop(1, 'rgba(10,20,50,0.12)');
+    ctx.fillStyle = pool;
+    ctx.fillRect(0, matTop, W, H - matTop);
+    scuff(-40, matTop, W + 80, H - 34 - matTop, 0.3);
+    // The painted middle, worn away in places, and the seams of the canvas.
+    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+    ctx.lineWidth = 5;
+    ctx.setLineDash([70, 6, 120, 14, 40, 9]);
     ctx.beginPath();
     ctx.ellipse(W / 2, 460, 170, 40, 0, 0, Math.PI * 2);
     ctx.stroke();
-    // Apron
-    ctx.fillStyle = '#0e1016';
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(8,16,36,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const k of [-0.62, 0.62]) {
+      ctx.moveTo(W / 2 + k * (W / 2 - 60), matTop);
+      ctx.lineTo(W / 2 + k * (W / 2 + 40), H - 34);
+    }
+    ctx.stroke();
+    ctx.restore();
+    // The back edge of the mat catches the light.
+    ctx.fillStyle = FX.INK;
+    ctx.fillRect(58, matTop - 3, W - 116, 3);
+    ctx.fillStyle = 'rgba(190,226,238,0.35)';
+    ctx.fillRect(60, matTop, W - 120, 1.5);
+    // Apron: a cloth skirt, in folds.
+    ctx.fillStyle = '#191624';
     ctx.fillRect(0, H - 34, W, 34);
+    for (let x = 0; x < W; x += 40) {
+      const fold = ctx.createLinearGradient(x, 0, x + 40, 0);
+      fold.addColorStop(0, 'rgba(255,255,255,0.07)');
+      fold.addColorStop(0.5, 'rgba(0,0,0,0.25)');
+      fold.addColorStop(1, 'rgba(255,255,255,0.07)');
+      ctx.fillStyle = fold;
+      ctx.fillRect(x, H - 34, 40, 34);
+    }
     ctx.fillStyle = '#c9262c';
     ctx.fillRect(0, H - 34, W / 2, 4);
     ctx.fillStyle = '#2463cc';
@@ -2438,24 +2700,28 @@
     ctx.font = '20px Anton, Impact, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('THE BOXER', W / 2, H - 9);
+  }
 
-    // Back posts and ropes
-    const posts = [60, W - 60];
-    const ropeY = [262, 300, 338];
-    const ropeColors = ['#d93b40', '#eeeeee', '#2f6fd8'];
-    ropeY.forEach((y, k) => {
-      ctx.strokeStyle = ropeColors[k];
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(posts[0], y);
-      ctx.quadraticCurveTo(W / 2, y + 8, posts[1], y);
-      ctx.stroke();
-    });
-    posts.forEach((px, k) => {
-      ctx.fillStyle = '#2a2f3a';
-      ctx.fillRect(px - 7, 240, 14, matTop - 240 + 4);
+  /** The corner posts, in front of the ropes' ends, then the dark round the edges. */
+  function drawSidePosts() {
+    [60, W - 60].forEach((px, k) => {
+      FX.metal(ctx, px - 7, 238, 14, 160, '#6b7286', '#2a2f3a', 200);
+      ctx.strokeStyle = FX.INK;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px - 7, 238, 14, 160);
       ctx.fillStyle = k === 0 ? '#c9262c' : '#2463cc';
-      ctx.fillRect(px - 10, 250, 20, 100);
+      ctx.beginPath();
+      ctx.roundRect(px - 12, 250, 24, 102, 6);
+      ctx.fill();
+      const pad = ctx.createLinearGradient(px - 12, 0, px + 12, 0);
+      pad.addColorStop(0, 'rgba(255,240,205,0.45)');
+      pad.addColorStop(0.45, 'rgba(255,255,255,0)');
+      pad.addColorStop(1, 'rgba(26,22,74,0.5)');
+      ctx.fillStyle = pad;
+      ctx.fill();
+      ink(2);
+      ctx.fillStyle = 'rgba(26,22,37,0.45)';
+      for (const y of [283, 318]) ctx.fillRect(px - 12, y, 24, 2);
     });
 
     // Spotlight on the ring
@@ -2466,16 +2732,10 @@
     ctx.fillRect(0, 0, W, H);
   }
 
-  function drawFrontRopes() {
-    const ropeY = [H - 118, H - 82, H - 46];
-    const ropeColors = ['rgba(217,59,64,0.9)', 'rgba(238,238,238,0.85)', 'rgba(47,111,216,0.9)'];
-    ropeY.forEach((y, k) => {
-      ctx.strokeStyle = ropeColors[k];
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(-10, y);
-      ctx.quadraticCurveTo(W / 2, y + 10, W + 10, y);
-      ctx.stroke();
+  function drawFrontRopes(now) {
+    ['#e0393f', '#f4f1ea', '#2f6fd8'].forEach((color, k) => {
+      const y = H - 118 + k * 36;
+      FX.drawRope(ctx, frontRopes[k], now, -10, y, W + 10, y, 5, color, 8);
     });
   }
 
@@ -2544,16 +2804,53 @@
       ctx.fillStyle = '#07090e';
       ctx.fillRect(0, 0, W, H);
       for (const h of ringCrowd) {
-        const bounce = Math.max(0, Math.sin(clock * 3 + h.phase)) * crowdHype * 2;
-        ctx.fillStyle = `rgb(${h.shade},${h.shade + 3},${h.shade + 10})`;
+        ctx.fillStyle = `rgb(${h.shade},${h.shade},${h.shade + 16})`;
         ctx.beginPath();
-        ctx.arc(h.x, h.y - bounce, h.r, 0, Math.PI * 2);
+        ctx.ellipse(h.x, h.y, h.r * 1.7, h.r * 1.1, Math.atan2(h.y - VIEW.cy, h.x - VIEW.cx) + Math.PI / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgb(${h.shade + 14},${h.shade + 11},${h.shade + 24})`;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, h.r * 0.8, 0, Math.PI * 2);
         ctx.fill();
       }
     };
-    if (crowdHype < 0.01) layer('ringBack', layout, paintCrowd);
-    else paintCrowd();
+    layer('ringBack', layout, paintCrowd);
+    // Arms waving towards the ring.
+    ctx.strokeStyle = '#4a4660';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ringCrowd.forEach((h, k) => {
+      const up = clamp01((Math.sin(clock * 0.4 + h.phase * 9 + k) * 0.5 - 0.3 + crowdHype * 0.75) * 5);
+      if (up <= 0) return;
+      const a = Math.atan2(VIEW.cy - h.y, VIEW.cx - h.x);
+      for (const side of [-1, 1]) {
+        const sx = h.x + Math.cos(a + side * 1.4) * h.r * 1.3;
+        const sy = h.y + Math.sin(a + side * 1.4) * h.r * 1.3;
+        const b = a + Math.sin(clock * 6 + h.phase * 4) * 0.4;
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + Math.cos(b) * 10 * up, sy + Math.sin(b) * 10 * up);
+      }
+    });
+    ctx.stroke();
+    ctx.lineCap = 'butt';
     layer('ringFront', layout, drawRingFront);
+    drawRingRopes();
+  }
+
+  /** The ropes from above: three a side, wobbling out and in, and the corner posts on top. */
+  function drawRingRopes() {
+    const now = performance.now();
+    ['#2f6fd8', '#f4f1ea', '#e0393f'].forEach((color, k) => {
+      const inset = 56 + k * 9;
+      const a = toScreen(inset, inset);
+      const b = toScreen(1000 - inset, 1000 - inset);
+      FX.drawRope(ctx, ringRopes[0], now, a.x, a.y, a.x, b.y, 0, color, 3, 'x');
+      FX.drawRope(ctx, ringRopes[1], now, b.x, a.y, b.x, b.y, 0, color, 3, 'x');
+      FX.drawRope(ctx, ringRopes[2], now, a.x, a.y, b.x, a.y, 0, color, 3);
+      FX.drawRope(ctx, ringRopes[3], now, a.x, b.y, b.x, b.y, 0, color, 3);
+    });
+    layer('ringPosts', layout, drawRingPosts);
   }
 
   function drawRingFront() {
@@ -2569,7 +2866,13 @@
     mat.addColorStop(1, '#173f57');
     ctx.fillStyle = mat;
     ctx.fillRect(m0.x, m0.y, m1.x - m0.x, m1.y - m0.y);
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(m0.x, m0.y, m1.x - m0.x, m1.y - m0.y);
+    ctx.clip();
+    scuff(m0.x, m0.y, m1.x - m0.x, m1.y - m0.y, 1);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(VIEW.cx, VIEW.cy, 90, 0, Math.PI * 2);
@@ -2578,22 +2881,18 @@
     ctx.font = '40px Anton, Impact, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('THE BOXER', VIEW.cx, VIEW.cy + 14);
-    // Ropes: three, red, white and blue, from the outside in.
-    ['#2f6fd8', '#eeeeee', '#d93b40'].forEach((color, k) => {
-      const inset = 60 + k * 5;
-      const r0 = toScreen(inset, inset);
-      const r1 = toScreen(1000 - inset, 1000 - inset);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(r0.x, r0.y, r1.x - r0.x, r1.y - r0.y);
-    });
+  }
+
+  function drawRingPosts() {
     // Corner posts: red, blue and the two neutral corners.
     [[60, 60, '#c9262c'], [940, 940, '#2463cc'], [940, 60, '#e8e8e8'], [60, 940, '#e8e8e8']].forEach(([x, y, c]) => {
       const p = toScreen(x, y);
       ctx.fillStyle = c;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
       ctx.fill();
+      FX.volume(ctx, p.x, p.y, 10);
+      ink(2);
     });
     const sp = ctx.createRadialGradient(VIEW.cx, VIEW.cy, 60, VIEW.cx, VIEW.cy, 420);
     sp.addColorStop(0, 'rgba(255,240,210,0.08)');
@@ -2654,6 +2953,18 @@
       ctx.setLineDash([]);
     }
 
+    const base = ctx;
+    const reach = f.sword || f.dragon || f.state === 'attack' ? 150 : 62;
+    FX.sprite(base, [-reach, -reach, reach, reach], { depth: 0.6, flash: FX.flashAt(d.hitAt, performance.now()) }, (art) => {
+      ctx = art;
+      try { drawRingBody(f, d, t, clock, c, skin, hurt, low); } finally { ctx = base; }
+    });
+    ctx.restore();
+    drawRingName(i, f, p);
+  }
+
+  /** A fighter from above, already in place (drawRingFighter shades and outlines it). */
+  function drawRingBody(f, d, t, clock, c, skin, hurt, low) {
     if (f.state === 'ko' || f.slip) {
       // Flat out on the canvas, seeing stars (or just slipped over).
       const fall = easeOut(clamp01(t / 26));
@@ -2681,8 +2992,6 @@
         ctx.textAlign = 'center';
         ctx.fillText('★', Math.cos(a) * 16, -26 + Math.sin(a) * 6);
       }
-      ctx.restore();
-      drawRingName(i, f, p);
       return;
     }
 
@@ -2776,11 +3085,12 @@
     const glove = (g, color) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(g.x, g.y, 8, 0, Math.PI * 2);
+      ctx.arc(g.x, g.y, 8.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ink(1.6);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
       ctx.beginPath();
-      ctx.arc(g.x + 2, g.y - 2, 3, 0, Math.PI * 2);
+      ctx.arc(g.x + 2, g.y - 3, 2.6, 0, Math.PI * 2);
       ctx.fill();
       if (f.lion) claws(g, 0.45);
       if (f.sword && g === front) sword(g.x, g.y, f.state === 'attack' && f.move === 'punch' ? 0 : -0.5, 60, f.sword < 40, 0.75);
@@ -2792,6 +3102,11 @@
       ctx.beginPath();
       ctx.moveTo(2, Math.sign(g.y) * 16);
       ctx.lineTo(g.x, g.y);
+      ctx.strokeStyle = FX.INK;
+      ctx.lineWidth = 10;
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 7;
       ctx.stroke();
     };
     const gloveLow = low && (guarding || f.state === 'attack');
@@ -2851,6 +3166,7 @@
     ctx.beginPath();
     ctx.ellipse(0, 0, 13, 24, 0, 0, Math.PI * 2);
     ctx.fill();
+    ink(5);
     ctx.strokeStyle = c.glove;
     ctx.lineWidth = 3;
     ctx.stroke();
@@ -2858,6 +3174,12 @@
     ctx.beginPath();
     ctx.arc(-1, 0, 11, 0, Math.PI * 2);
     ctx.fill();
+    ink(2);
+    ctx.strokeStyle = 'rgba(255,240,205,0.3)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(-1, 0, 7, 2.6, 4.2);
+    ctx.stroke();
     ctx.fillStyle = skin;
     ctx.beginPath();
     ctx.arc(5, 0, 5, -Math.PI / 2, Math.PI / 2);
@@ -2955,8 +3277,6 @@
       arm(back, c.skinDark); glove(back, c.gloveDark);
       arm(front, skin); glove(front, c.glove);
     }
-    ctx.restore();
-    drawRingName(i, f, p);
   }
 
   function drawRingName(i, f, p) {
@@ -3033,14 +3353,13 @@
       const y0 = flat ? 58 : tall ? 4 + row * (cardH + 6) : short ? 62 + row * (cardH + 10) : 70 + row * (cardH + 28);
       const out = f.left;
       ctx.globalAlpha = out ? 0.45 : 1;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(x0, y0, cardW, cardH);
-      ctx.fillStyle = c.glove;
-      ctx.fillRect(x0, y0, 5, cardH);
+      FX.panel(ctx, x0, y0, cardW, cardH, c.glove);
       if (i === me) {
         ctx.strokeStyle = c.glove;
         ctx.lineWidth = 2;
-        ctx.strokeRect(x0 + 1, y0 + 1, cardW - 2, cardH - 2);
+        ctx.beginPath();
+        ctx.roundRect(x0 + 1, y0 + 1, cardW - 2, cardH - 2, 7);
+        ctx.stroke();
       }
       ctx.textAlign = 'left';
       ctx.font = short ? '17px Anton, Impact, sans-serif' : '20px Anton, Impact, sans-serif';
@@ -3056,25 +3375,14 @@
       const barX = x0 + 14;
       const barW = cardW - (short ? 22 : 28);
       const hpFrac = f.hp / G.MAX_HP;
-      ctx.fillStyle = 'rgba(255,255,255,0.1)';
-      ctx.fillRect(barX, y0 + 40 + dy, barW, 16);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(barX, y0 + 40 + dy, barW * (display[i].hpTrail / G.MAX_HP), 16);
-      ctx.fillStyle = hpFrac < 0.25 ? '#ff4a4f' : c.glove;
-      ctx.fillRect(barX, y0 + 40 + dy, barW * hpFrac, 16);
+      FX.bar(ctx, barX, y0 + 40 + dy, barW, 14, { frac: hpFrac, trail: display[i].hpTrail / G.MAX_HP, color: hpFrac < 0.25 ? '#ff4a4f' : c.glove });
       // Stamina
       const stFrac = f.stamina / G.MAX_STAMINA;
-      ctx.fillStyle = 'rgba(255,255,255,0.1)';
-      ctx.fillRect(barX, y0 + 62 + dy, barW, 6);
-      ctx.fillStyle = stFrac < 0.25 && Math.floor(performance.now() / 150) % 2 ? '#ff9a3c' : '#f4c542';
-      ctx.fillRect(barX, y0 + 62 + dy, barW * stFrac, 6);
+      FX.bar(ctx, barX, y0 + 62 + dy, barW, 5, { frac: stFrac, color: stFrac < 0.25 && Math.floor(performance.now() / 150) % 2 ? '#ff9a3c' : '#f4c542' });
 
       // Rounds won, and what's going on.
       for (let r = 0; r < G.ROUNDS_TO_WIN; r++) {
-        ctx.beginPath();
-        ctx.arc(barX + 7 + r * 20, y0 + (tall || short || flat ? 74 : 88), 6, 0, Math.PI * 2);
-        ctx.fillStyle = r < f.roundsWon ? '#f4c542' : 'rgba(255,255,255,0.15)';
-        ctx.fill();
+        FX.pip(ctx, barX + 7 + r * 20, y0 + (tall || short || flat ? 74 : 88), 5.5, r < f.roundsWon);
       }
       ctx.font = '700 13px Barlow, sans-serif';
       ctx.textAlign = short ? 'left' : 'right';
@@ -3100,8 +3408,7 @@
     const ty = tall ? cardH - 21 : 4;
     const tw = tall ? 136 : short ? cardW : 160;
     const tx = short ? 4 + cardW / 2 : W / 2;
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(tx - tw / 2, ty, tw, 50);
+    FX.panel(ctx, tx - tw / 2, ty, tw, 50);
     ctx.textAlign = 'center';
     ctx.fillStyle = secs <= 10 && s.phase === 'fight' ? '#ff4a4f' : '#ffffff';
     ctx.font = '32px Anton, Impact, sans-serif';
@@ -3130,58 +3437,39 @@
       const hpFrac = f.hp / G.MAX_HP;
       const trailFrac = display[i].hpTrail / G.MAX_HP;
 
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(x0 - 3, top - 3, barW + 6, 28);
-      const fill = (frac, color) => {
-        const w = barW * frac;
-        ctx.fillStyle = color;
-        ctx.fillRect(left ? x0 + barW - w : x0, top, w, 22);
-      };
-      fill(trailFrac, '#ffffff');
-      fill(hpFrac, hpFrac < 0.25 ? '#ff4a4f' : c.glove);
+      FX.bar(ctx, x0, top, barW, 22, { frac: hpFrac, trail: trailFrac, color: hpFrac < 0.25 ? '#ff4a4f' : c.glove, right: left });
 
       // Stamina
       const stFrac = f.stamina / G.MAX_STAMINA;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect((left ? x0 + barW * 0.3 : x0) - 3, top + 29, barW * 0.7 + 6, 10);
-      const sw = barW * 0.7 * stFrac;
       const low = stFrac < 0.25;
-      ctx.fillStyle = low && Math.floor(performance.now() / 150) % 2 ? '#ff9a3c' : '#f4c542';
-      ctx.fillRect(left ? x0 + barW * 0.3 + barW * 0.7 - sw : x0, top + 31, sw, 6);
+      FX.bar(ctx, left ? x0 + barW * 0.3 : x0, top + 31, barW * 0.7, 7, { frac: stFrac, color: low && Math.floor(performance.now() / 150) % 2 ? '#ff9a3c' : '#f4c542', right: left });
 
       // Name and round pips
       ctx.font = '22px Anton, Impact, sans-serif';
       ctx.textAlign = left ? 'left' : 'right';
-      ctx.fillStyle = c.name;
       const label = f.name.toUpperCase() + (i === me ? '  (YOU)' : '');
-      ctx.fillText(label, left ? x0 : x0 + barW, top + 64);
+      FX.label(ctx, label, left ? x0 : x0 + barW, top + 64, c.name, 5);
       if (i === me) {
         ctx.font = '700 15px Barlow, sans-serif';
-        ctx.fillStyle = '#f4c542';
-        ctx.fillText(`Aiming at the ${held.aim === 'body' ? 'tummy' : 'head'}`, left ? x0 : x0 + barW, top + 86);
+        FX.label(ctx, `Aiming at the ${held.aim === 'body' ? 'tummy' : 'head'}`, left ? x0 : x0 + barW, top + 86, '#f4c542');
       }
       // Power-ups running, and for how long (someone else's Kyle is a secret).
       const powers = powerLabels(i, f);
       if (powers.length) {
         ctx.font = '700 15px Barlow, sans-serif';
         powers.forEach((pw, k) => {
-          ctx.fillStyle = pw.color;
-          ctx.fillText(pw.text, left ? x0 : x0 + barW, top + (i === me ? 106 : 86) + k * 20);
+          FX.label(ctx, pw.text, left ? x0 : x0 + barW, top + (i === me ? 106 : 86) + k * 20, pw.color);
         });
       }
       for (let r = 0; r < G.ROUNDS_TO_WIN; r++) {
         const px = left ? x0 + barW - 10 - r * 22 : x0 + 10 + r * 22;
-        ctx.beginPath();
-        ctx.arc(px, top + 56, 7, 0, Math.PI * 2);
-        ctx.fillStyle = r < f.roundsWon ? '#f4c542' : 'rgba(255,255,255,0.15)';
-        ctx.fill();
+        FX.pip(ctx, px, top + 56, 7, r < f.roundsWon);
       }
     });
 
     // Timer
     const secs = Math.ceil(s.timer / G.TICK_RATE);
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(W / 2 - 46, top - 8, 92, 70);
+    FX.panel(ctx, W / 2 - 46, top - 8, 92, 70);
     ctx.fillStyle = secs <= 10 && s.phase === 'fight' ? '#ff4a4f' : '#ffffff';
     ctx.font = '44px Anton, Impact, sans-serif';
     ctx.textAlign = 'center';
@@ -5327,9 +5615,43 @@
     return dpr;
   }
 
+  /** Stretched on the way up, squashed on landing, and the ropes twang when someone's thrown into them. */
+  function feelMovement(d, was, dt) {
+    if (!dt) return;
+    const now = performance.now();
+    const vz = (d.z - was.z) / dt;
+    const up = d.z > 6;
+    d.stretch = up ? -Math.max(-0.05, Math.min(0.1, vz / 9000)) : 0;
+    if (d.wasUp && !up) FX.squash(d, 0.12, now);
+    d.wasUp = up;
+    if (flatScene()) return;
+    const lo = mode === 'ring' ? G.RING_MIN : G.RING_LEFT;
+    const hi = mode === 'ring' ? G.RING_MAX : G.RING_RIGHT;
+    const against = [d.x < lo + 8, d.x > hi - 8, mode === 'ring' && d.y < lo + 8, mode === 'ring' && d.y > hi - 8];
+    const speed = [(was.x - d.x) / dt, (d.x - was.x) / dt, (was.y - d.y) / dt, (d.y - was.y) / dt];
+    const before = d.against || [];
+    against.forEach((on, side) => {
+      if (!on || before[side] || speed[side] < 40) return;
+      const power = Math.min(1, speed[side] / 420);
+      if (mode === 'ring') ringRopes[side].pluck(((side < 2 ? d.y : d.x) - 60) / 880, (side % 2 ? 1 : -1) * (3 + 6 * power), now);
+      else pluckRopes(d.x, 6 + 10 * power);
+    });
+    d.against = against;
+  }
+
   const rank = (f) => (f.state === 'ko' ? 0 : f.state === 'attack' ? 2 : 1);
 
   function frame(now) {
+    // While a heavy blow holds the picture, it's drawn from the news of that moment.
+    const live = snap;
+    const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.mode === stopSnap.mode && snap.fighters.length === stopSnap.fighters.length;
+    if (stopped) snap = stopSnap;
+    else stopSnap = null;
+    try { drawFrame(now, stopped); } finally { if (stopped) snap = live; }
+    requestAnimationFrame(frame);
+  }
+
+  function drawFrame(now, stopped) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
     const clock = now / 1000;
@@ -5337,12 +5659,12 @@
     if (window.BoxerPerf && fighting()) window.BoxerPerf.frame(now);
     const dpr = resize();
     curDpr = dpr;
+    if (fighting()) FX.setDpr(dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (!snap || !display) {
       if (mode === 'ring') drawRingScene(clock);
       else drawScene(clock);
-      requestAnimationFrame(frame);
       return;
     }
 
@@ -5350,7 +5672,8 @@
     const ticksSince = Math.min(2, ((now - snapAt) / 1000) * G.TICK_RATE);
     snap.fighters.forEach((f, i) => {
       const d = display[i];
-      const k = 1 - Math.exp(-dt * 30);
+      const k = stopped ? 0 : 1 - Math.exp(-dt * 30);
+      const was = { x: d.x, y: d.y, z: d.z || 0 };
       if (Math.abs(f.x - d.x) > 200 || Math.abs((f.y || 0) - d.y) > 200) { d.x = f.x; d.y = f.y || 0; }
       d.x += (f.x - d.x) * k;
       d.y += ((f.y || 0) - d.y) * k;
@@ -5370,6 +5693,9 @@
         sound.poof();
       }
       d.wasInvisible = !!f.invisible;
+      if (d.lastHp !== undefined && d.lastHp - f.hp >= 3) d.hitAt = performance.now();
+      d.lastHp = f.hp;
+      if (!stopped) feelMovement(d, was, dt);
       if (d.hpTrail > f.hp) d.hpTrail = Math.max(f.hp, d.hpTrail - dt * 30);
       else d.hpTrail = f.hp;
     });
@@ -5379,7 +5705,12 @@
 
     ctx.save();
     if (shake > 0.2) {
-      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+      const by = Math.min(shake, 16) * (FX.calm() ? 0.25 : 1);
+      // A touch bigger, so the edges don't show.
+      const zoom = 1 + (by * 1.2) / H;
+      ctx.translate(W / 2 + (Math.random() - 0.5) * by, H / 2 + (Math.random() - 0.5) * by);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-W / 2, -H / 2);
       shake *= 0.86;
     }
     const ring = snap.mode === 'ring';
@@ -5450,11 +5781,12 @@
       p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.life--;
       ctx.globalAlpha = Math.max(0, p.life / 24);
       ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      FX.streak(ctx, p, 3);
       if (p.life <= 0) effects.splice(i, 1);
     }
     ctx.globalAlpha = 1;
-    if (!ring && !flatScene()) drawFrontRopes();
+    FX.drawBursts(ctx, bursts, now);
+    if (!ring && !flatScene()) drawFrontRopes(now);
     drawFistOver();
     drawSurprisesOver(clock);
     drawHotdogs(clock);
@@ -5479,16 +5811,9 @@
 
     for (let i = texts.length - 1; i >= 0; i--) {
       const tx = texts[i];
-      tx.y -= 0.9; tx.life--;
-      ctx.globalAlpha = Math.min(1, tx.life / 15);
-      ctx.font = `${tx.size}px Anton, Impact, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-      ctx.strokeText(tx.text.toUpperCase(), tx.x, tx.y);
-      ctx.fillStyle = tx.color;
-      ctx.fillText(tx.text.toUpperCase(), tx.x, tx.y);
-      if (tx.life <= 0) texts.splice(i, 1);
+      tx.age += dt * 60;
+      FX.popText(ctx, tx, 'Anton, Impact, sans-serif');
+      if (tx.age >= tx.life) texts.splice(i, 1);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -5503,8 +5828,6 @@
       ctx.fillRect(0, 0, W, H);
       flash = Math.max(0, flash - dt * 3);
     }
-
-    requestAnimationFrame(frame);
   }
 
   // ---- Shared with adventure mode (adventure-client.js) ------------------------
@@ -5521,6 +5844,8 @@
       ctx = target;
       display = artDisplay;
       artDisplay[i].size = opts.size || 1;
+      artDisplay[i].stretch = opts.squash || 0;
+      artDisplay[i].hitAt = opts.hitAt || 0;
       snap = opts.theme ? { theme: opts.theme } : null;
       ctx.save();
       try {

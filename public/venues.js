@@ -35,6 +35,14 @@
     },
   };
 
+  // The mist between the hills, a middle row of hills, and what the ledges are made of.
+  const AIR = {
+    meadow: { fog: '226,242,255', a: 0.5, mid: '#86bf8c', made: 'wood' },
+    forest: { fog: '96,104,170', a: 0.3, mid: '#17263a', made: 'wood' },
+    snow: { fog: '244,250,255', a: 0.55, mid: '#cddcec', made: 'wood' },
+    volcano: { fog: '214,84,34', a: 0.24, mid: '#321512', made: 'stone' },
+  };
+
   // The same "random" scatter every frame.
   function rng(seed) {
     let s = seed;
@@ -104,6 +112,13 @@
     ctx.lineTo(W + step, baseY);
     ctx.closePath();
     ctx.fill();
+    // Lit along the top, darker going down.
+    const shade = ctx.createLinearGradient(0, baseY - height * 1.1, 0, baseY);
+    shade.addColorStop(0, 'rgba(255,240,205,0.16)');
+    shade.addColorStop(0.5, 'rgba(255,240,205,0)');
+    shade.addColorStop(1, 'rgba(26,22,74,0.18)');
+    ctx.fillStyle = shade;
+    ctx.fill();
     if (caps) {
       ctx.fillStyle = 'rgba(255,255,255,0.9)';
       for (const [x, y] of peaks) {
@@ -133,6 +148,14 @@
       ctx.lineTo(x + w, ty);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = 'rgba(12,14,44,0.2)'; // the side away from the light
+      ctx.beginPath();
+      ctx.moveTo(x, ty - h * 0.38);
+      ctx.lineTo(x + w, ty);
+      ctx.lineTo(x + w * 0.15, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = venue === 'forest' ? '#0f2a1a' : '#2f8a3a';
       if (venue === 'snow') {
         ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.beginPath();
@@ -150,19 +173,38 @@
    * A platform: a slab whose top is the floor you stand on, from the back
    * edge (topBack) to the front (topFront), and a plank face below.
    */
-  function ledge(ctx, x, topBack, topFront, w, T) {
+  function ledge(ctx, x, topBack, topFront, w, T, made) {
+    const FX = root.BoxerFx;
     const depth = topFront - topBack;
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(x + 6, topFront + 12, w, 14);
-    ctx.fillStyle = T.plank;
-    ctx.fillRect(x, topFront, w, 14);
-    ctx.fillStyle = T.plankDark;
-    for (let px = x + 18; px < x + w - 4; px += 36) ctx.fillRect(px, topFront + 2, 2, 10);
-    ctx.fillRect(x, topFront + 12, w, 3);
+    ctx.fillStyle = FX.INK;
+    ctx.fillRect(x - 2, topFront - 1, w + 4, 18);
+    if (made === 'stone') FX.stone(ctx, x, topFront, w, 15, T.plank, T.plankDark);
+    else FX.wood(ctx, x, topFront, w, 15, T.plank, T.plankDark, 36);
+    if (depth <= 4) {
+      ctx.fillStyle = FX.INK;
+      ctx.fillRect(x - 5, topBack - 7, w + 10, depth + 12);
+    }
     ctx.fillStyle = T.top;
-    ctx.fillRect(x - 3, topBack - 5, w + 6, depth + 8);
+    ctx.beginPath();
+    ctx.rect(x - 3, topBack - 5, w + 6, depth + 8);
+    // Ragged along the front edge.
+    for (let px = x; px < x + w - 10; px += 13) {
+      ctx.moveTo(px, topFront + 2);
+      ctx.quadraticCurveTo(px + 6, topFront + 6 + FX.hash(px) * 9, px + 13, topFront + 2);
+    }
+    ctx.fill();
     ctx.fillStyle = T.topLight;
     ctx.fillRect(x - 3, topBack - 5, w + 6, 3);
+    if (depth > 4) {
+      // With room to stand on, it's in shade towards the back.
+      const g = ctx.createLinearGradient(0, topBack - 5, 0, topFront);
+      g.addColorStop(0, 'rgba(26,22,74,0.3)');
+      g.addColorStop(1, 'rgba(26,22,74,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - 3, topBack - 2, w + 6, depth);
+    }
   }
 
   function lavaGlow(ctx, W, y0, y1) {
@@ -177,10 +219,18 @@
     const T = THEMES[venue] || THEMES.meadow;
     const floorY = geo.backY; // the back of the floor
     const base = floorY - 40;
+    const FX = root.BoxerFx;
+    const M = AIR[venue] || AIR.meadow;
+    const mist = (y0, y1, k) => FX.fog(ctx, W, y0, y1, M.fog, M.a * k);
     // Far scenery.
     const peaky = venue === 'snow' || venue === 'volcano';
     ridge(ctx, W, base - 30, T.far, 3, 220, peaky, venue === 'snow');
+    mist(base - 200, base, 1);
+    ridge(ctx, W, base - 10, M.mid, 13, 165, false, false);
+    mist(base - 130, base + 10, 0.8);
     ridge(ctx, W, base, T.hills, 5, 120, false, false);
+    ctx.fillStyle = T.hills;
+    ctx.fillRect(0, base - 1, W, floorY - base);
     if (venue === 'volcano') {
       // A cone, glowing at the top.
       ctx.fillStyle = '#2a1210';
@@ -199,9 +249,10 @@
       const n = venue === 'forest' ? 9 : 5;
       for (let k = 0; k < n; k++) tree(ctx, 40 + (k + r() * 0.6) * (W / n), base + 8, 80 + r() * 60, T, venue);
     }
+    mist(base - 70, floorY, 0.6);
     ridge(ctx, W, floorY - 8, T.hills2, 9, 50, false, false);
     // Platforms behind the fighters.
-    for (const p of platforms || []) ledge(ctx, p.x0, geo.backY - p.h * geo.sBack, geo.frontY - p.h * geo.sFront, p.x1 - p.x0, T);
+    for (const p of platforms || []) ledge(ctx, p.x0, geo.backY - p.h * geo.sBack, geo.frontY - p.h * geo.sFront, p.x1 - p.x0, T, M.made);
     // Flowers, mushrooms, snow lumps or embers on the ledges.
     const r = rng(33);
     if (venue === 'meadow') {
@@ -238,6 +289,43 @@
     if (venue === 'snow') {
       ctx.fillStyle = 'rgba(160,200,235,0.45)';
       for (let k = 0; k < 6; k++) ellipse(ctx, 100 + k * 160, floorY + 4, 46, 3, 'rgba(255,255,255,0.7)');
+    }
+    // Tufts and stones along the back edge, and stones set in the earth.
+    const from = venue === 'volcano' ? 64 : 0;
+    if (venue === 'meadow' || venue === 'forest') {
+      for (const [color, odd] of [[T.top, 0], [T.topLight, 1]]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let x = odd * 9; x < W; x += 18) {
+          const tall = 5 + FX.hash(x) * 8;
+          for (const [ox, k, lean] of [[0, 0.65, -3], [3.5, 1, 0.5], [7, 0.75, 3.5]]) {
+            ctx.moveTo(x + ox, floorY - 12);
+            ctx.quadraticCurveTo(x + ox + 1, floorY - 12 - tall * k * 0.6, x + ox + 2 + lean, floorY - 12 - tall * k);
+            ctx.quadraticCurveTo(x + ox + 4, floorY - 12 - tall * k * 0.5, x + ox + 4, floorY - 12);
+          }
+        }
+        ctx.fill();
+      }
+    }
+    for (let x = from; x < W - from; x += 46) {
+      if (FX.hash(x + 21) < 0.5) continue;
+      const w = 4 + FX.hash(x + 22) * 6;
+      ctx.beginPath();
+      ctx.ellipse(x + 20, floorY - 12, w, w * 0.62, 0, Math.PI, 0);
+      ctx.fillStyle = T.stone;
+      ctx.fill();
+      ctx.strokeStyle = FX.INK;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ellipse(ctx, x + 20 - w * 0.3, floorY - 12 - w * 0.34, w * 0.35, w * 0.14, 'rgba(255,248,226,0.5)');
+    }
+    for (let k = 0; k < 70; k++) {
+      const x = from + 8 + FX.hash(k) * (W - from * 2 - 16);
+      const y = geo.frontY + 14 + FX.hash(k + 100) * (H - geo.frontY - 16);
+      const big = 0.8 + FX.hash(k + 200) * 0.9;
+      ellipse(ctx, x, y + 1.5, 5.6 * big, 3.6 * big, 'rgba(26,18,40,0.35)');
+      ellipse(ctx, x, y, 5 * big, 3 * big, T.stone);
+      ellipse(ctx, x - 1.5 * big, y - big, 2.4 * big, big, 'rgba(255,240,210,0.22)');
     }
     // Soft darkening at the edges so the fighters stand out.
     const v = ctx.createRadialGradient(W / 2, H * 0.55, H * 0.35, W / 2, H * 0.55, W * 0.65);
