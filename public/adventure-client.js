@@ -349,6 +349,25 @@
       case 'goldenAll':
         setTimeout(() => announce('Every golden glove!', 'Golden gloves for everyone: your hits do more', '#ffd23f', 180), 2100);
         break;
+      case 'clue':
+        clueHitAt = performance.now();
+        sparks(e.x, e.y, '#ffd23f', e.word ? 30 : 12, e.word ? 6 : 4);
+        play(e.word ? 'fanfare' : 'clang');
+        if (e.word) announce(`${e.word}!`, 'A secret code! It only works on this level', '#ffd23f', 200);
+        break;
+      case 'erupt':
+        sparks(e.x, e.y - 20, '#ff7a1a', 16, 8);
+        shake = Math.max(shake, 10);
+        play('slam');
+        break;
+      case 'boing':
+        dust(e.x, e.y + 20, 3);
+        play('blink');
+        break;
+      case 'holeShut':
+        sparks(e.x, e.y, '#b090ff', 30, 7);
+        play('poof');
+        break;
       case 'idle': {
         const lines = ['Hello? Anyone there?', 'Shall we go then?', '\u266A Dum de dum\u2026', 'Is it lunchtime yet?'];
         floatText(e.x, e.y - A.PLAYER_H - 30, lines[Math.floor(Math.random() * lines.length)], '#ffffff', 22);
@@ -372,6 +391,8 @@
     bear: 'whoosh', parimal: 'horn', daniel: 'spikes', edward: 'tapeStop', spreadbury: 'fanfare', mamtora: 'raga',
     jay: 'organ', leo: 'roar', ludo: 'clang', tony: 'organ', daddy: 'zap', mummy: 'tinkle', simon: 'blink',
     blake: 'roar', lizzie: 'slide', briony: 'tinkle', paul: 'lullaby', super: 'fanfare', boat: 'splash', swim: 'splash',
+    swarm: 'zap', pumpkin: 'organ', avalanche: 'slam', eruption: 'roar', mirage: 'poof', cowabunga: 'splash',
+    gobstopper: 'tinkle', blackhole: 'tapeStop',
   };
   const PIECE_NAMES = { pawn: 'Pawn', knight: 'Knight', bishop: 'Bishop', rook: 'Rook', queen: 'Queen', king: 'King' };
   function onCheat(e) {
@@ -675,8 +696,9 @@
     typed.push(k);
     if (typed.length > CODE_MAX) typed.shift();
     const word = typed.join('');
-    if (CODES.some((c) => word.endsWith(c))) { typed.length = 0; return 'done'; }
-    const partway = CODES.some((c) => {
+    const codes = [...CODES, A.LEVEL_CODES[lvl().theme].word]; // and this level's own
+    if (codes.some((c) => word.endsWith(c))) { typed.length = 0; return 'done'; }
+    const partway = codes.some((c) => {
       for (let n = Math.min(c.length - 1, word.length); n >= 2; n--) if (word.endsWith(c.slice(0, n))) return true;
       return false;
     });
@@ -1480,23 +1502,356 @@
     // A speech bubble when someone's close.
     const close = snap.players.some((p) => !p.out && Math.abs(p.x - x) < 220);
     if (close) {
-      const text = R.say;
+      // What it always says, and then a hint about the level's own code.
+      const C = CLUES[lvl().theme];
+      const lines = [R.say, snap.clueDone ? 'You know the word! Type it when you need it.' : snap.clue ? C.whack : C.hint];
       ctx.font = '16px Barlow, system-ui, sans-serif';
-      const w = ctx.measureText(text).width + 24;
-      const bx = x - w / 2;
-      const by = y - 150;
+      const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 24;
+      const bx = Math.min(x - w / 2, room.x0 + W - w - 8);
+      const by = y - 174;
       ctx.fillStyle = '#ffffff';
-      roundRect(bx, by, w, 34, 10);
+      roundRect(bx, by, w, 58, 10);
       ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(x - 8, by + 34);
-      ctx.lineTo(x, by + 46);
-      ctx.lineTo(x + 8, by + 34);
+      ctx.moveTo(x - 8, by + 58);
+      ctx.lineTo(x, by + 70);
+      ctx.lineTo(x + 8, by + 58);
+      ctx.fill();
+      ctx.textAlign = 'center';
+      lines.forEach((l, k) => {
+        ctx.fillStyle = k ? '#8a3ffc' : '#1a1a1a';
+        ctx.fillText(l, bx + w / 2, by + 23 + k * 22);
+      });
+    }
+  }
+
+  // ---- Each level's own code -------------------------------------------------
+
+  // What the residents say about it: a hint, or (in the room with the thing
+  // that knows the word) what to do about it.
+  const CLUES = {
+    meadow: { hint: 'The bees here answer to a secret word…', whack: 'That beehive knows a word. Give it a whack!' },
+    forest: { hint: 'One word here scares everything silly…', whack: 'That lantern knows a word. Give it a whack!' },
+    snow: { hint: 'Say the right word and the mountain comes down…', whack: 'That snow globe knows a word. Give it a whack!' },
+    volcano: { hint: 'The volcano is waiting for somebody to say it…', whack: 'That little volcano knows a word. Give it a whack!' },
+    desert: { hint: 'In this heat, you can’t believe your eyes…', whack: 'That lamp knows a word. Give it a whack!' },
+    beach: { hint: 'The surfers here always shout the same thing…', whack: 'That surfboard knows a word. Give it a whack!' },
+    candy: { hint: 'There’s one sweet here you could never finish…', whack: 'That sweet machine knows a word. Give it a whack!' },
+    moon: { hint: 'Out here, there’s something nothing escapes…', whack: 'That computer knows a word. Give it a whack!' },
+  };
+  let clueHitAt = -1e9;
+
+  /** The thing that knows the word, and the letters knocked out of it so far. */
+  function drawClue(room, clock) {
+    const { shown, of } = snap.clue;
+    const since = (performance.now() - clueHitAt) / 1000;
+    const wob = since < 0.6 ? Math.sin(since * 40) * 0.15 * (1 - since / 0.6) : 0;
+    const x = room.x0 + A.CLUE_X;
+    ellipse(x, A.GROUND_Y + 2, 40, 7, 'rgba(0,0,0,0.3)');
+    ctx.save();
+    ctx.translate(x, A.GROUND_Y);
+    ctx.rotate(wob);
+    drawClueThing(A.LEVEL_CODES[lvl().theme].thing, clock);
+    ctx.restore();
+    if (!shown) return;
+    const step = Math.min(30, 270 / of);
+    ctx.font = `${Math.round(step * 0.9)}px Bangers, Anton, Impact, sans-serif`;
+    ctx.textAlign = 'center';
+    for (let k = 0; k < of; k++) {
+      const lx = x + (k - (of - 1) / 2) * step;
+      const ly = A.GROUND_Y - 200 + Math.sin(clock * 3 + k * 0.8) * 3;
+      const known = k < shown.length;
+      ctx.fillStyle = known ? '#ffd23f' : 'rgba(255,255,255,0.35)';
+      roundRect(lx - step / 2 + 1.5, ly - step / 2, step - 3, step, 5);
       ctx.fill();
       ctx.fillStyle = '#1a1a1a';
-      ctx.textAlign = 'center';
-      ctx.fillText(text, x, by + 23);
+      ctx.fillText(known ? shown[k].toUpperCase() : '?', lx, ly + step * 0.32);
     }
+  }
+
+  function drawClueThing(thing, clock) {
+    if (thing === 'hive') {
+      ctx.fillStyle = '#6a4424';
+      ctx.fillRect(-5, -20, 10, 20);
+      for (let k = 0; k < 5; k++) ellipse(0, -24 - k * 13, [26, 31, 29, 22, 13][k], 9, k % 2 ? '#e8a020' : '#f5b93a');
+      ellipse(0, -36, 8, 9, '#3a2008');
+      for (let k = 0; k < 3; k++) {
+        const a = clock * 2.5 + k * 2.1;
+        drawLittleBee(Math.cos(a) * 42, -50 + Math.sin(a * 1.4) * 24, clock, -Math.sin(a));
+      }
+    } else if (thing === 'lantern') {
+      ctx.fillStyle = '#5a5a66';
+      ctx.fillRect(-20, -22, 40, 22);
+      drawPumpkinHead(0, -50, 32, 1, clock);
+    } else if (thing === 'snowglobe') {
+      ctx.fillStyle = '#7a4a24';
+      roundRect(-30, -18, 60, 18, 5);
+      ctx.fill();
+      ellipse(0, -48, 36, 36, '#cfeaff');
+      ctx.fillStyle = '#5a7aa0';
+      ctx.beginPath();
+      ctx.moveTo(-28, -28);
+      ctx.lineTo(-2, -68);
+      ctx.lineTo(28, -28);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(-10, -56);
+      ctx.lineTo(-2, -68);
+      ctx.lineTo(7, -56);
+      ctx.fill();
+      ellipse(0, -25, 27, 7, '#ffffff');
+      for (let k = 0; k < 9; k++) {
+        const u = (clock * 0.3 + hash(k)) % 1;
+        ellipse(-20 + hash(k + 4) * 40, -72 + u * 44, 2, 2, '#ffffff');
+      }
+      ellipse(-14, -62, 8, 5, 'rgba(255,255,255,0.7)', -0.6);
+    } else if (thing === 'volcano') {
+      ctx.fillStyle = '#4a3632';
+      ctx.beginPath();
+      ctx.moveTo(-38, 0);
+      ctx.lineTo(-13, -64);
+      ctx.lineTo(13, -64);
+      ctx.lineTo(38, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ff7a1a';
+      ctx.beginPath();
+      ctx.moveTo(-13, -64);
+      ctx.lineTo(13, -64);
+      ctx.lineTo(9, -34);
+      ctx.lineTo(3, -50);
+      ctx.lineTo(-5, -24);
+      ctx.fill();
+      for (let k = 0; k < 4; k++) {
+        const u = (clock * 0.7 + k / 4) % 1;
+        ellipse(Math.sin(k * 5) * 14 * u, -66 - u * 24, 5 * (1 - u) + 1, 5 * (1 - u) + 1, k % 2 ? '#ffd23f' : '#ff7a1a');
+      }
+    } else if (thing === 'lamp') {
+      ctx.fillStyle = '#a0683a';
+      ctx.fillRect(-26, -26, 52, 26);
+      ctx.strokeStyle = '#d99a10';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(-28, -46, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc21a';
+      ctx.beginPath();
+      ctx.moveTo(-28, -50);
+      ctx.quadraticCurveTo(10, -58, 40, -62);
+      ctx.quadraticCurveTo(24, -26, 0, -30);
+      ctx.quadraticCurveTo(-24, -28, -28, -50);
+      ctx.fill();
+      ellipse(-2, -57, 14, 6, '#d99a10');
+      ellipse(-2, -65, 4, 4, '#ffc21a');
+      for (let k = 0; k < 4; k++) {
+        const u = (clock * 0.4 + k / 4) % 1;
+        ellipse(40 + Math.sin(u * 7) * 8, -66 - u * 30, 4 + u * 7, 3 + u * 5, `rgba(200,160,255,${0.6 * (1 - u)})`);
+      }
+    } else if (thing === 'surfboard') {
+      ellipse(0, -2, 28, 8, '#e8cf98');
+      ellipse(0, -46, 17, 47, '#ffffff', 0.08);
+      ellipse(0, -46, 14, 43, '#ff5a3a', 0.08);
+      ellipse(0, -46, 5, 42, '#ffd23f', 0.08);
+      drawStar(0, -52, 9, '#ffffff');
+    } else if (thing === 'machine') {
+      ctx.fillStyle = '#e03a3e';
+      roundRect(-24, -34, 48, 34, 5);
+      ctx.fill();
+      ellipse(0, -16, 8, 8, '#cfd6e0');
+      ellipse(0, -60, 29, 29, 'rgba(255,255,255,0.65)');
+      for (let k = 0; k < 14; k++) {
+        const a = hash(k) * Math.PI * 2;
+        const d = Math.sqrt(hash(k + 7)) * 20;
+        ellipse(Math.cos(a) * d, -56 + Math.sin(a) * d, 6, 6, GOB_COLOURS[k % GOB_COLOURS.length]);
+      }
+      ctx.fillStyle = '#e03a3e';
+      ctx.fillRect(-13, -93, 26, 7);
+    } else if (thing === 'computer') {
+      ctx.fillStyle = '#8a90a4';
+      roundRect(-34, -80, 68, 80, 6);
+      ctx.fill();
+      ctx.fillStyle = '#0a1a14';
+      ctx.fillRect(-26, -72, 52, 36);
+      ctx.strokeStyle = '#5aff9a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let k = 0; k <= 60; k++) {
+        const a = k * 0.35 + clock * 3;
+        ctx.lineTo(Math.cos(a) * k * 0.36, -54 + Math.sin(a) * k * 0.24);
+      }
+      ctx.stroke();
+      for (let k = 0; k < 8; k++) {
+        ellipse(-21 + (k % 4) * 14, -24 + Math.floor(k / 4) * 13, 4, 4, Math.sin(clock * 4 + k * 2) > 0 ? ['#ff5a5a', '#ffd23f', '#5aff9a', '#5ac8ff'][k % 4] : '#4a5064');
+      }
+    }
+  }
+
+  const GOB_COLOURS = ['#ff3b5c', '#ffd23f', '#3bd16f', '#5a8cff', '#c04aff', '#ff9a2a'];
+
+  function drawLittleBee(x, y, clock, dir) {
+    const f = dir < 0 ? -1 : 1;
+    ellipse(x - 1, y - 6, 4, 6 + Math.sin(clock * 60) * 2, 'rgba(230,248,255,0.8)');
+    ellipse(x, y, 8, 5.5, '#ffcc1a');
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x - 3, y - 5, 2, 10);
+    ctx.fillRect(x + 1, y - 5, 2, 10);
+    ellipse(x + f * 6, y - 1, 1.5, 1.5, '#222');
+  }
+
+  /** The swarm: bees all round you, darting out at whatever they're stinging. */
+  function drawSwarm(p, x, y, clock) {
+    for (let k = 0; k < 7; k++) {
+      const a = clock * 3 + (k * Math.PI * 2) / 7;
+      let bx = x + Math.cos(a) * 58;
+      let by = y - 60 + Math.sin(a * 1.6) * 42;
+      if (p.stingAt && k < 4) {
+        const u = Math.max(0, Math.sin(clock * 8 + k * 1.5));
+        bx += (p.stingAt.x - bx) * u;
+        by += (p.stingAt.y - by) * u;
+      }
+      drawLittleBee(bx, by, clock + k, -Math.sin(a));
+    }
+  }
+
+  function drawPumpkinHead(x, y, r, f, clock) {
+    const glow = 0.75 + 0.25 * Math.sin(clock * 9);
+    ctx.fillStyle = '#3f7a2a';
+    ctx.fillRect(x - 3, y - r * 1.15, 6, r * 0.4);
+    for (const k of [-0.5, 0.5, 0]) ellipse(x + k * r, y, r * 0.62, r * 0.85, k ? '#e06a10' : '#ff8a1e');
+    ctx.fillStyle = `rgba(255,230,90,${glow})`;
+    ctx.beginPath();
+    for (const s of [-1, 1]) {
+      const ex = x + s * r * 0.4 + f * 2;
+      ctx.moveTo(ex - r * 0.2, y - r * 0.08);
+      ctx.lineTo(ex + r * 0.2, y - r * 0.08);
+      ctx.lineTo(ex, y - r * 0.42);
+    }
+    ctx.moveTo(x - r * 0.6, y + r * 0.15);
+    for (let k = 1; k <= 6; k++) ctx.lineTo(x - r * 0.6 + k * r * 0.2, y + r * (k % 2 ? 0.32 : 0.15));
+    ctx.quadraticCurveTo(x, y + r * 0.85, x - r * 0.6, y + r * 0.15);
+    ctx.fill();
+  }
+
+  /** The mirage: a shimmering you that isn't there. */
+  function drawMirage(i, p, clock) {
+    const m = p.mirage;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, m.t / 40) * (0.6 + 0.12 * Math.sin(clock * 7));
+    const x = m.x + Math.sin(clock * 5) * 3;
+    for (let k = 0; k < 4; k++) ellipse(m.x + Math.sin(clock * 3 + k * 2) * 8, m.y - k * 28, 40 - k * 4, 5, 'rgba(255,240,190,0.4)');
+    art().drawBoxer(ctx, i, { state: 'idle', facing: m.facing, aim: 'body', x, hitHeight: 'head', noShadow: true }, 0, clock, x, m.y, BOXER_SCALE, { size: 1, theme: null });
+    ctx.restore();
+  }
+
+  /** The wave you ride, and your board on top of it. */
+  function drawSurf(x, y, f, pal, clock) {
+    const base = y + A.SURF_H + 16;
+    ctx.save();
+    ctx.translate(x, 0);
+    ctx.scale(f, 1);
+    ctx.fillStyle = 'rgba(40,150,225,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(-190, base);
+    ctx.quadraticCurveTo(-80, y + 24, 0, y + 4);
+    ctx.quadraticCurveTo(70, y - 14, 96, y + 28);
+    ctx.quadraticCurveTo(52, y + 20, 62, base);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(190,235,255,0.8)';
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(-140 + k * 45, base - 6);
+      ctx.quadraticCurveTo(-60 + k * 30, y + 40 + k * 6, 24 + k * 12, y + 26 + k * 8);
+      ctx.stroke();
+    }
+    for (let k = 0; k < 9; k++) {
+      const u = (clock * 1.8 + hash(k)) % 1;
+      ellipse(60 + hash(k + 3) * 40, y + 22 + u * (A.SURF_H - 10), 9 - u * 4, 7 - u * 3, 'rgba(255,255,255,0.85)');
+    }
+    ellipse(0, y + 5, 52, 6, '#ffffff', -0.08);
+    ellipse(0, y + 5, 46, 4, pal.glove, -0.08);
+    ctx.restore();
+  }
+
+  /** The avalanche, the eruptions, the gobstopper and the black hole. */
+  function drawLevelShot(pr, x, y, clock) {
+    if (pr.type === 'avalanche') {
+      for (let k = 0; k < 22; k++) {
+        const u = (clock * 1.6 + hash(k)) % 1;
+        const back = hash(k + 3) * 170;
+        ellipse(x - pr.dir * back, y - 10 - hash(k + 6) * 120 * (1 - back / 260) - u * 14, 22 + hash(k + 8) * 20, 18 + hash(k + 9) * 16, k % 3 ? 'rgba(255,255,255,0.85)' : 'rgba(200,222,242,0.85)');
+      }
+      ctx.save();
+      ctx.translate(x, y - 66);
+      ctx.rotate(x / 66);
+      ellipse(0, 0, 70, 70, '#a8c0da');
+      ellipse(0, 0, 66, 66, '#f6fafd');
+      for (let k = 0; k < 6; k++) ellipse(Math.cos(k * 1.9) * 38, Math.sin(k * 1.9) * 38, 14, 10, '#d6e4f2', k);
+      ctx.restore();
+      return true;
+    }
+    if (pr.type === 'eruption') {
+      const t = pr.t - A.ERUPT_WARN;
+      if (t < 0) {
+        const u = pr.t / A.ERUPT_WARN;
+        ellipse(x + Math.sin(clock * 60) * 2 * u, y, 16 + 26 * u, 5 + 5 * u, `rgba(255,120,30,${0.35 + 0.5 * u})`);
+        ellipse(x, y, 8 + 16 * u, 2 + 3 * u, '#ffe07a');
+        return true;
+      }
+      const up = clamp01(t / 6) * clamp01((35 - t) / 14);
+      const h = 330 * up;
+      [[34, '#d8380e'], [23, '#ff7a1a'], [11, '#ffe07a']].forEach(([w, c]) => {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.moveTo(x - w * 1.3, y + 4);
+        ctx.quadraticCurveTo(x - w * 0.6, y - h / 2, x - w + Math.sin(clock * 30) * 4, y - h);
+        ctx.quadraticCurveTo(x, y - h - 26 * up, x + w + Math.sin(clock * 27) * 4, y - h);
+        ctx.quadraticCurveTo(x + w * 0.6, y - h / 2, x + w * 1.3, y + 4);
+        ctx.fill();
+      });
+      for (let k = 0; k < 8; k++) {
+        const s = k % 2 ? 1 : -1;
+        ellipse(x + s * (14 + t * (0.6 + hash(k) * 1.4)), y - h + hash(k + 2) * 40 + t * t * 0.12, 6, 6, k % 3 ? '#ff7a1a' : '#ffd23f');
+      }
+      return true;
+    }
+    if (pr.type === 'gobstopper') {
+      const n = pr.layer || 0;
+      const c = (k) => GOB_COLOURS[(n + k) % GOB_COLOURS.length];
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(pr.t * 0.12);
+      ellipse(0, 0, 27, 27, 'rgba(0,0,0,0.35)');
+      ellipse(0, 0, 25, 25, c(0));
+      for (let k = 0; k < 7; k++) ellipse(Math.cos(k * 0.9) * 16, Math.sin(k * 0.9) * 16, 4, 3, c(1 + (k % 3)), k);
+      ellipse(0, 0, 6, 6, c(2));
+      ctx.restore();
+      ellipse(x - 9, y - 11, 6, 4, 'rgba(255,255,255,0.75)', -0.6);
+      return true;
+    }
+    if (pr.type === 'blackhole') {
+      const k = clamp01(pr.t / 20) * clamp01((A.HOLE_TICKS - pr.t) / 12 + 0.15);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(k, k);
+      ellipse(0, 0, 110, 110, 'rgba(90,50,190,0.22)');
+      ctx.lineWidth = 5;
+      for (let a = 0; a < 5; a++) {
+        ctx.strokeStyle = ['#ffb35a', '#ff6ad5', '#b090ff', '#6ac8ff', '#ffffff'][a];
+        ctx.beginPath();
+        for (let j = 0; j <= 24; j++) {
+          const t = a * 1.257 + j * 0.13 - clock * 5;
+          const rr = 34 + j * 3;
+          ctx.lineTo(Math.cos(t) * rr, Math.sin(t) * rr * 0.8);
+        }
+        ctx.stroke();
+      }
+      ellipse(0, 0, 42, 38, '#ffd9a0');
+      ellipse(0, 0, 38, 34, '#05030c');
+      ctx.restore();
+      return true;
+    }
+    return false;
   }
 
   /** Cracked rocks, and the doors (open or hidden behind a rock). */
@@ -1769,6 +2124,12 @@
         const u = (clock * 0.7 + k / 3) % 1;
         ellipse(x + Math.sin(k * 4 + clock * 2) * sz.hw * 0.6, top - u * 26, 3 + u * 2, 3 + u * 2, `rgba(120,220,80,${0.8 * (1 - u)})`);
       }
+    }
+    if (e.scared) {
+      ctx.font = '22px Bangers, Anton, Impact, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ff9a2a';
+      ctx.fillText('Eek!', x + Math.sin(clock * 40) * 2, top - 18);
     }
     if (e.confused > 0) {
       // A face full of pie.
@@ -3222,6 +3583,7 @@
   }
 
   function drawProjectile(pr, x, y, clock) {
+    if (drawLevelShot(pr, x, y, clock)) return;
     const shake = pr.warn > 0 ? Math.sin(clock * 60) * 2 : 0;
     switch (pr.type) {
       case 'bubble':
@@ -3566,6 +3928,7 @@
     }
     if (p.piano > 0) drawPiano(x + p.facing * 46, y, p.facing, clock);
     if (p.boat) drawBoat(x, y, pal, clock);
+    if (p.surf > 0) drawSurf(x, y, p.facing, pal, clock);
     ctx.save();
     if (p.invuln > 0 && p.state !== 'ko' && Math.floor(clock * 16) % 2) ctx.globalAlpha = 0.45;
     // A little tilt in the air.
@@ -3579,6 +3942,8 @@
     ctx.restore();
     if (p.spiky > 0) drawSpikes(x, y, size, clock);
     if (p.clown > 0) drawClown(p, x, y, clock);
+    if (p.pumpkin > 0) drawPumpkinHead(x + p.facing * 4, y - 92 * size, 25 * size, p.facing, clock);
+    if (p.swarm > 0) drawSwarm(p, x, y, clock);
     drawTag(i, p, x, y - (size - 1) * 100);
   }
 
@@ -3901,11 +4266,12 @@
     drawArenaBack(clock);
     drawGround(clock);
     drawDoorsAndRocks(clock);
-    if (roomNow()) drawRoomNpc(roomNow(), clock);
+    for (const [i, p] of s.players.entries()) if (p.mirage) drawMirage(i, p, clock);
     for (const sn of s.snacks) drawSnack(sn, clock);
 
     for (const id of s.pickups) drawPickup(lvl().pickups[id], clock);
     for (const pk of s.extra) drawPickup(pk, clock);
+    if (roomNow()) { if (s.clue) drawClue(roomNow(), clock); drawRoomNpc(roomNow(), clock); }
 
     for (const d of edisp.values()) d.seen = false;
     for (const e of s.enemies) {
