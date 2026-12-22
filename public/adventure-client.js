@@ -53,6 +53,7 @@
     texts.length = 0;
     bursts.length = 0;
     stopSnap = null;
+    FX.clearStrips();
     banner = null;
     lastPhase = null;
     coopArt.reset();
@@ -286,6 +287,7 @@
         break;
       case 'level':
         cam = 0;
+        FX.clearStrips();
         coopArt.reset();
         pdisp.length = 0;
         edisp.clear();
@@ -909,7 +911,7 @@
     // On a creature, anything big and solid is round, not flat.
     if (ground && w > 9 && h > 7 && !color.startsWith('rgba')) {
       FX.volume(ctx, x, y, w, h, 0.9);
-      if (w > 26 && h > 18) ink(1.6);
+      if ((w > 26 && h > 18) || (!FX.fine() && w > 12 && FX.slowness() < 2)) ink(1.6);
     }
   }
   /** Inks the edge of the path just filled. */
@@ -923,12 +925,15 @@
   /** Strokes the current path as an arm: inked, with light along the top. */
   function armStroke(color, width) {
     ctx.lineCap = 'round';
-    ctx.strokeStyle = FX.INK;
-    ctx.lineWidth = width + 4;
-    ctx.stroke();
+    if (FX.slowness() < 2) {
+      ctx.strokeStyle = FX.INK;
+      ctx.lineWidth = width + 4;
+      ctx.stroke();
+    }
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.stroke();
+    if (!FX.fine()) return;
     ctx.save();
     ctx.translate(-width * 0.16, -width * 0.14);
     for (const [w, a] of [[0.62, 0.09], [0.4, 0.1], [0.18, 0.1]]) {
@@ -1048,88 +1053,84 @@
 
   const CLOUDS = Array.from({ length: 40 }, (_, k) => ({ x: k * 330 + hash(k) * 200, y: 50 + hash(k + 9) * 140, s: 0.6 + hash(k + 3) * 0.8 }));
 
-  function drawSky(clock) {
-    const room = roomNow();
-    if (room) { drawRoomBack(room, clock); return; }
-    const T = theme();
+  // The hills are in rows, each moving faster than the one behind, with mist
+  // lying in front of each. A row never changes, so it's painted a piece at a
+  // time and then copied (FX.strip): working out every hill, tree and layer of
+  // mist again each frame is too much for an old laptop.
+  const LOW = A.GROUND_Y + 2; // the hills go down behind the ground this far
+  const holes = new Map();
+  /** Is there a gap in the ground on screen? */
+  function holeInView() {
     const L = lvl();
-    // The meadow turns to sunset as you near the boss.
-    const dusk = T.dusk ? clamp01((cam - (L.arenaX - 2400)) / 2400) : 0;
-    const col = (k) => (T.dusk ? mix(T.sky[k], T.dusk[k], dusk) : T.sky[k]);
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, col(0));
-    g.addColorStop(0.65, col(1));
-    g.addColorStop(1, col(2));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-    if (T.sun) {
-      const sy = 90 + dusk * 200;
-      ellipse(800 - cam * 0.01, sy, 70, 70, 'rgba(255,240,180,0.25)');
-      ellipse(800 - cam * 0.01, sy, 44, 44, mix('#fff6c8', '#ff7a3a', dusk));
-    }
-    if (T.moon) {
-      for (let k = 0; k < 60; k++) {
-        const sx = (hash(k) * 1400 - cam * 0.02) % W;
-        ellipse((sx + W) % W, hash(k + 50) * 300, 1.2, 1.2, `rgba(255,255,255,${0.4 + 0.4 * Math.sin(clock * 2 + k)})`);
+    if (!holes.has(L)) {
+      const gaps = [];
+      let end = -60;
+      for (const s of [...L.solids].sort((a, b) => a.x - b.x)) {
+        if (s.x > end) gaps.push([end, s.x]);
+        end = Math.max(end, s.x + s.w);
       }
-      ellipse(780, 100, 60, 60, 'rgba(230,230,255,0.12)');
-      ellipse(780, 100, 38, 38, '#f2efd8');
-      ellipse(768, 92, 8, 8, '#dcd8bc');
-      ellipse(792, 112, 5, 5, '#dcd8bc');
+      gaps.push([end, Infinity]);
+      holes.set(L, gaps);
     }
-    if (T.lava) {
-      // A volcano far off, glowing.
-      const vx = 650 - cam * 0.05;
-      ctx.fillStyle = '#240c0a';
-      ctx.beginPath();
-      ctx.moveTo(vx - 300, 420);
-      ctx.lineTo(vx - 60, 150);
-      ctx.lineTo(vx + 60, 150);
-      ctx.lineTo(vx + 300, 420);
-      ctx.fill();
-      ellipse(vx, 150, 60, 14 + Math.sin(clock * 3) * 3, `rgba(255,120,40,${0.6 + 0.2 * Math.sin(clock * 4)})`);
-      for (let k = 0; k < 5; k++) {
-        const up = (clock * 30 + k * 40) % 200;
-        ellipse(vx + Math.sin(k * 3 + clock) * 20, 140 - up, 18 + up * 0.15, 12 + up * 0.1, `rgba(70,50,50,${0.5 - up / 400})`);
-      }
-    }
-    if (T.space) {
-      // Stars, and the Earth hanging in the sky.
-      for (let k = 0; k < 90; k++) {
-        const sx = (hash(k) * 1400 - cam * 0.02) % W;
-        ellipse((sx + W) % W, hash(k + 50) * 380, 1.3, 1.3, `rgba(255,255,255,${0.5 + 0.4 * Math.sin(clock * 2 + k)})`);
-      }
-      ellipse(760, 120, 56, 56, 'rgba(120,180,255,0.15)');
-      ellipse(760, 120, 44, 44, '#2f76e8');
-      ellipse(744, 108, 16, 12, '#3bb04a');
-      ellipse(776, 132, 14, 9, '#3bb04a');
-      ellipse(752, 140, 10, 5, 'rgba(255,255,255,0.7)');
-    }
-    if (!T.moon && !T.lava && !T.space) {
-      for (const c of CLOUDS) {
-        const x = ((c.x - cam * 0.15 + clock * 6) % (40 * 330)) - 100;
-        if (x < -200 || x > W + 200) continue;
-        ctx.globalAlpha = 0.85;
-        ellipse(x + 2, c.y + 5 * c.s, 48 * c.s, 19 * c.s, T.sprinkles ? '#e6b4e0' : '#b9cfe8');
-        ellipse(x, c.y, 50 * c.s, 20 * c.s, '#ffffff');
-        ellipse(x + 30 * c.s, c.y - 12 * c.s, 34 * c.s, 22 * c.s, '#ffffff');
-        ellipse(x - 28 * c.s, c.y - 6 * c.s, 28 * c.s, 16 * c.s, '#ffffff');
-        ctx.globalAlpha = 1;
-      }
-    }
-    // Three rows of hills, each moving faster than the one behind, with mist
-    // lying between them.
+    return holes.get(L).some(([x0, x1]) => x1 > cam - 20 && x0 < cam + W + 20);
+  }
+
+  let nearSunset = false; // it's coming: get its hills ready
+  let sunset = 0; // how far the hills have turned, on an old machine
+  let sunsetAt = 0;
+  /** How far the hills have turned to sunset, when the sky has by `dusk`. */
+  function hillDusk(dusk) {
+    nearSunset = !!theme().dusk && cam > lvl().arenaX - 3400;
+    // Halfway from one painting to the other costs twice as much to draw. With
+    // no time to spare, that's over with in a moment, not all the way along.
+    const now = performance.now();
+    const step = Math.min(50, now - sunsetAt) / 1200;
+    sunsetAt = now;
+    sunset = clamp01(sunset + (dusk > 0.5 ? step : -step));
+    return FX.fine() ? dusk : sunset;
+  }
+
+  function hillRow(name, par, y0, y1, dusk) {
+    const row = (k) => ({
+      key: `hills|${lvl().theme}|${name}|${k}`,
+      length: A.LEVEL_END * par + W,
+      y0,
+      y1,
+      draw(c, x0, x1) {
+        const real = ctx;
+        ctx = c;
+        try { for (const n of name.split('+')) paintHills(n, x0, x1, k); } finally { ctx = real; }
+      },
+    });
+    // Sunset is a second painting, fading in over the first.
+    if (dusk < 1) FX.strip(ctx, W, cam * par, row(0));
+    if (dusk > 0) {
+      ctx.globalAlpha = dusk;
+      FX.strip(ctx, W, cam * par, row(1));
+      ctx.globalAlpha = 1;
+    } else if (nearSunset) FX.warm(cam * par, row(1));
+  }
+
+  /** One row, from x0 to x1 along it. dusk: 0 for day, 1 for sunset. */
+  function paintHills(name, x0, x1, dusk) {
+    const T = theme();
     const M = air();
-    const mist = (y0, y1, k) => FX.fog(ctx, W, y0, y1, M.fog, M.a * k * (1 - dusk * 0.45));
-    const ridgeAt = (wx, base, amp, f1, f2) => base - Math.abs(Math.sin(wx * f1)) * amp - Math.sin(wx * f2) * amp * 0.3;
-    const ridge = (par, base, amp, color, f1, f2) => {
+    const mist = (y0, y1, k) => {
+      ctx.save();
+      ctx.translate(x0, 0);
+      FX.fog(ctx, x1 - x0, y0, y1, M.fog, M.a * k * (1 - dusk * 0.45));
+      ctx.restore();
+    };
+    const ridgeAt = (x, base, amp, f1, f2) => base - Math.abs(Math.sin(x * f1)) * amp - Math.sin(x * f2) * amp * 0.3;
+    const from = Math.floor(x0 / 20) * 20 - 20;
+    const ridge = (base, amp, color, f1, f2) => {
       const path = () => {
         ctx.beginPath();
-        for (let x = 0; x <= W + 20; x += 20) ctx.lineTo(x, ridgeAt(x + cam * par, base, amp, f1, f2));
+        for (let x = from; x <= x1 + 40; x += 20) ctx.lineTo(x, ridgeAt(x, base, amp, f1, f2));
       };
       path();
-      ctx.lineTo(W + 20, H);
-      ctx.lineTo(0, H);
+      ctx.lineTo(x1 + 40, H);
+      ctx.lineTo(from, H);
       ctx.fillStyle = color;
       ctx.fill();
       // Lit along the top, darker going down.
@@ -1145,13 +1146,12 @@
       ctx.stroke();
     };
     /** Trees, rocks or spires standing along a row of hills. */
-    const stand = (kind, par, base, amp, f1, f2, step, size) => {
-      const first = Math.floor((cam * par - 60) / step);
-      for (let k = first; k * step < cam * par + W + 60; k++) {
-        if (hash(k * 3 + par) < 0.35) continue;
-        const wx = k * step + hash(k) * step * 0.7;
-        const x = wx - cam * par;
-        const y = ridgeAt(wx, base, amp, f1, f2) + 5;
+    const stand = (kind, seed, base, amp, f1, f2, step, size) => {
+      const first = Math.floor((x0 - 90) / step);
+      for (let k = first; k * step < x1 + 90; k++) {
+        if (hash(k * 3 + seed) < 0.35) continue;
+        const x = k * step + hash(k) * step * 0.7;
+        const y = ridgeAt(x, base, amp, f1, f2) + 5;
         const s = size * (0.7 + hash(k + 8) * 0.6);
         ctx.fillStyle = mix(k % 2 ? M.leaf : M.leaf2, '#4a3a5e', dusk * 0.5);
         ctx.beginPath();
@@ -1210,65 +1210,144 @@
         }
       }
     };
-    ridge(0.2, 380, 140, T.farDusk ? mix(T.far, T.farDusk, dusk) : T.far, 0.0031, 0.011);
-    if (T.caps) {
-      // Snow on the peaks: down from the ridge line, part way to the snow line.
-      const ridgeY = (x) => {
-        const wx = x + cam * 0.2;
-        return 380 - Math.abs(Math.sin(wx * 0.0031)) * 140 - Math.sin(wx * 0.011) * 42;
-      };
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.beginPath();
-      for (let x = 0; x <= W + 20; x += 10) ctx.lineTo(x, Math.min(ridgeY(x), 300));
-      for (let x = W + 20; x >= 0; x -= 10) {
-        const top = ridgeY(x);
-        ctx.lineTo(x, top < 300 ? top + (300 - top) * 0.45 + Math.sin(x * 0.2) * 3 : 300);
+    const firs = (base, color, size) => {
+      const step = 70 * size;
+      for (let k = Math.floor(x0 / step) - 1; k * step < x1 + step; k++) {
+        const hgt = (120 + hash(k) * 80) * size;
+        // A fir, in ragged tiers, with moonlight down one side.
+        const mid = (k + 0.5) * step;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let n = 0; n < 4; n++) {
+          const ty = base - hgt * n * 0.22;
+          const hw = step * (0.52 - n * 0.1);
+          ctx.moveTo(mid - hw, ty);
+          ctx.quadraticCurveTo(mid - hw * 0.3, ty - hgt * 0.12, mid, ty - hgt * (n === 3 ? 0.34 : 0.4));
+          ctx.quadraticCurveTo(mid + hw * 0.3, ty - hgt * 0.12, mid + hw, ty);
+        }
+        ctx.fill();
+        ctx.fillStyle = 'rgba(150,170,255,0.09)';
+        ctx.beginPath();
+        for (let n = 0; n < 4; n++) {
+          const ty = base - hgt * n * 0.22;
+          const hw = step * (0.52 - n * 0.1);
+          ctx.moveTo(mid + hw, ty);
+          ctx.quadraticCurveTo(mid + hw * 0.3, ty - hgt * 0.12, mid, ty - hgt * (n === 3 ? 0.34 : 0.4));
+          ctx.lineTo(mid + hw * 0.3, ty);
+        }
+        ctx.fill();
       }
-      ctx.fill();
-    }
-    mist(250, 430, 1);
-    if (!T.sea) {
-      ridge(0.32, 408, 96, T.dusk ? mix(M.mid, M.midDusk, dusk) : M.mid, 0.0044, 0.0137);
+      ctx.fillStyle = color;
+      ctx.fillRect(x0, base - 2, x1 - x0, H);
+      mist(base - 150, base + 10, 0.9);
+    };
+    if (name === 'far') {
+      ridge(380, 140, T.farDusk ? mix(T.far, T.farDusk, dusk) : T.far, 0.0031, 0.011);
+      if (T.caps) {
+        // Snow on the peaks: down from the ridge line, part way to the snow line.
+        const ridgeY = (x) => ridgeAt(x, 380, 140, 0.0031, 0.011);
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        for (let x = from; x <= x1 + 40; x += 10) ctx.lineTo(x, Math.min(ridgeY(x), 300));
+        for (let x = Math.floor(x1 / 20) * 20 + 40; x >= from; x -= 10) {
+          const top = ridgeY(x);
+          ctx.lineTo(x, top < 300 ? top + (300 - top) * 0.45 + Math.sin(x * 0.2) * 3 : 300);
+        }
+        ctx.fill();
+      }
+      mist(250, 430, 1);
+    } else if (name === 'mid') {
+      ridge(408, 96, T.dusk ? mix(M.mid, M.midDusk, dusk) : M.mid, 0.0044, 0.0137);
       if (M.far) stand(M.far, 0.32, 408, 96, 0.0044, 0.0137, 74, 24);
       mist(300, 450, 0.8);
+    } else if (name === 'firs') {
+      firs(430, T.far, 1.2);
+    } else if (name === 'nearFirs') {
+      firs(470, T.near, 1.6);
+      mist(400, 500, 0.4);
+    } else if (name === 'shore') {
+      ridge(460, 24, T.near, 0.004, 0.013);
+      mist(400, 500, 0.4);
+    } else {
+      ridge(430, 70, T.nearDusk ? mix(T.near, T.nearDusk, dusk) : T.near, 0.006, 0.017);
+      if (M.near) stand(M.near, 0.45, 430, 70, 0.006, 0.017, 118, 44);
+      mist(400, 500, 0.4);
     }
-    if (T.trees) {
-      for (const [par, base, color, size] of [[0.3, 430, T.far, 1.2], [0.55, 470, T.near, 1.6]]) {
-        ctx.fillStyle = color;
-        const step = 70 * size;
-        const off = (cam * par) % step;
-        for (let x = -off - step; x < W + step; x += step) {
-          const k = Math.floor((x + cam * par) / step);
-          const hgt = (120 + hash(k) * 80) * size;
-          // A fir, in ragged tiers, with moonlight down one side.
-          const mid = x + step * 0.5;
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          for (let n = 0; n < 4; n++) {
-            const ty = base - hgt * n * 0.22;
-            const hw = step * (0.52 - n * 0.1);
-            ctx.moveTo(mid - hw, ty);
-            ctx.quadraticCurveTo(mid - hw * 0.3, ty - hgt * 0.12, mid, ty - hgt * (n === 3 ? 0.34 : 0.4));
-            ctx.quadraticCurveTo(mid + hw * 0.3, ty - hgt * 0.12, mid + hw, ty);
-          }
-          ctx.fill();
-          ctx.fillStyle = 'rgba(150,170,255,0.09)';
-          ctx.beginPath();
-          for (let n = 0; n < 4; n++) {
-            const ty = base - hgt * n * 0.22;
-            const hw = step * (0.52 - n * 0.1);
-            ctx.moveTo(mid + hw, ty);
-            ctx.quadraticCurveTo(mid + hw * 0.3, ty - hgt * 0.12, mid, ty - hgt * (n === 3 ? 0.34 : 0.4));
-            ctx.lineTo(mid + hw * 0.3, ty);
-          }
-          ctx.fill();
-        }
-        ctx.fillStyle = color;
-        ctx.fillRect(0, base - 2, W, H);
-        mist(base - 150, base + 10, 0.9);
+  }
+
+  function drawSky(clock) {
+    const room = roomNow();
+    if (room) { drawRoomBack(room, clock); return; }
+    const T = theme();
+    const L = lvl();
+    // The meadow turns to sunset as you near the boss.
+    const dusk = T.dusk ? clamp01((cam - (L.arenaX - 2400)) / 2400) : 0;
+    const col = (k) => (T.dusk ? mix(T.sky[k], T.dusk[k], dusk) : T.sky[k]);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, col(0));
+    g.addColorStop(0.65, col(1));
+    g.addColorStop(1, col(2));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, T.sea ? 332 : 472); // the rest is behind the hills
+    if (T.sun) {
+      const sy = 90 + dusk * 200;
+      ellipse(800 - cam * 0.01, sy, 70, 70, 'rgba(255,240,180,0.25)');
+      ellipse(800 - cam * 0.01, sy, 44, 44, mix('#fff6c8', '#ff7a3a', dusk));
+    }
+    if (T.moon) {
+      for (let k = 0; k < 60; k++) {
+        const sx = (hash(k) * 1400 - cam * 0.02) % W;
+        ellipse((sx + W) % W, hash(k + 50) * 300, 1.2, 1.2, `rgba(255,255,255,${0.4 + 0.4 * Math.sin(clock * 2 + k)})`);
       }
-    } else if (T.sea) {
+      ellipse(780, 100, 60, 60, 'rgba(230,230,255,0.12)');
+      ellipse(780, 100, 38, 38, '#f2efd8');
+      ellipse(768, 92, 8, 8, '#dcd8bc');
+      ellipse(792, 112, 5, 5, '#dcd8bc');
+    }
+    if (T.lava) {
+      // A volcano far off, glowing.
+      const vx = 650 - cam * 0.05;
+      ctx.fillStyle = '#240c0a';
+      ctx.beginPath();
+      ctx.moveTo(vx - 300, 420);
+      ctx.lineTo(vx - 60, 150);
+      ctx.lineTo(vx + 60, 150);
+      ctx.lineTo(vx + 300, 420);
+      ctx.fill();
+      ellipse(vx, 150, 60, 14 + Math.sin(clock * 3) * 3, `rgba(255,120,40,${0.6 + 0.2 * Math.sin(clock * 4)})`);
+      for (let k = 0; k < 5; k++) {
+        const up = (clock * 30 + k * 40) % 200;
+        ellipse(vx + Math.sin(k * 3 + clock) * 20, 140 - up, 18 + up * 0.15, 12 + up * 0.1, `rgba(70,50,50,${0.5 - up / 400})`);
+      }
+    }
+    if (T.space) {
+      // Stars, and the Earth hanging in the sky.
+      for (let k = 0; k < 90; k++) {
+        const sx = (hash(k) * 1400 - cam * 0.02) % W;
+        ellipse((sx + W) % W, hash(k + 50) * 380, 1.3, 1.3, `rgba(255,255,255,${0.5 + 0.4 * Math.sin(clock * 2 + k)})`);
+      }
+      ellipse(760, 120, 56, 56, 'rgba(120,180,255,0.15)');
+      ellipse(760, 120, 44, 44, '#2f76e8');
+      ellipse(744, 108, 16, 12, '#3bb04a');
+      ellipse(776, 132, 14, 9, '#3bb04a');
+      ellipse(752, 140, 10, 5, 'rgba(255,255,255,0.7)');
+    }
+    if (!T.moon && !T.lava && !T.space) {
+      for (const c of CLOUDS) {
+        const x = ((c.x - cam * 0.15 + clock * 6) % (40 * 330)) - 100;
+        if (x < -200 || x > W + 200) continue;
+        ctx.globalAlpha = 0.85;
+        ellipse(x + 2, c.y + 5 * c.s, 48 * c.s, 19 * c.s, T.sprinkles ? '#e6b4e0' : '#b9cfe8');
+        ellipse(x, c.y, 50 * c.s, 20 * c.s, '#ffffff');
+        ellipse(x + 30 * c.s, c.y - 12 * c.s, 34 * c.s, 22 * c.s, '#ffffff');
+        ellipse(x - 28 * c.s, c.y - 6 * c.s, 28 * c.s, 16 * c.s, '#ffffff');
+        ctx.globalAlpha = 1;
+      }
+    }
+    const turned = hillDusk(dusk);
+    if (T.sea) {
       // The sea, out to the horizon, with waves.
+      hillRow('far', 0.2, 198, 440, turned);
       ctx.fillStyle = '#2f8ad8';
       ctx.fillRect(0, 330, W, H - 330);
       ctx.fillStyle = '#5ab0f0';
@@ -1278,12 +1357,21 @@
         const x = ((hash(k) * 1400 - cam * 0.3 + clock * 10) % W + W) % W;
         ctx.fillRect(x, 350 + hash(k + 3) * 70, 26, 2);
       }
-      ridge(0.5, 460, 24, T.near, 0.004, 0.013);
+      hillRow('shore', 0.5, 396, LOW, turned);
     } else {
-      ridge(0.45, 430, 70, T.nearDusk ? mix(T.near, T.nearDusk, dusk) : T.near, 0.006, 0.017);
-      if (M.near) stand(M.near, 0.45, 430, 70, 0.006, 0.017, 118, 44);
+      // An older machine has the rows at the back moving as one: fewer to copy.
+      const back = T.trees ? [['far', 0.2], ['mid', 0.32], ['firs', 0.3]] : [['far', 0.2], ['mid', 0.32]];
+      const [top, bottom] = T.trees ? [188, 480] : [198, 455];
+      if (FX.fine()) for (const [name, par] of back) hillRow(name, par, top, bottom, turned);
+      else hillRow(back.map(([name]) => name).join('+'), 0.27, top, bottom, turned);
+      if (T.trees) hillRow('nearFirs', 0.55, 148, LOW, turned);
+      else hillRow('near', 0.45, 270, LOW, turned);
     }
-    mist(400, 500, 0.4);
+    // Further down there's only something to see in the holes.
+    if (!holeInView()) return;
+    const low = T.nearDusk ? mix(T.near, T.nearDusk, turned) : T.near;
+    ctx.fillStyle = low;
+    if (!T.water && !T.lava) ctx.fillRect(0, LOW, W, H - LOW);
     if (T.water) {
       // Sea water down in the holes.
       const wy = 515;
@@ -1359,7 +1447,7 @@
    * icing in Candy Land) and small stones. Only ever little things, and in the
    * same places whatever is hidden there, so they give no secrets away.
    */
-  function drawEdging(s, x0, x1, clock) {
+  function drawEdging(s, x0, x1) {
     const T = theme();
     const bare = T.lava || T.craters || T.caps;
     const blades = (dark) => {
@@ -1367,7 +1455,7 @@
       for (let x = Math.floor(x0 / 18) * 18; x < x1; x += 18) {
         if (x < x0 || x + 12 > x1 || (hash(x + 6) < 0.4) !== dark) continue;
         const hgt = 5 + hash(x) * 8;
-        const sway = Math.sin(clock * 1.6 + x * 0.03) * 1.6;
+        const sway = Math.sin(x * 0.03) * 1.6;
         for (const [ox, k, lean] of [[0, 0.65, -3], [3.5, 1, 0.5], [7, 0.75, 3.5]]) {
           ctx.moveTo(x + ox, s.y - 2);
           ctx.quadraticCurveTo(x + ox + 1, s.y - 2 - hgt * k * 0.6, x + ox + 2 + lean + sway * k, s.y - 2 - hgt * k);
@@ -1426,13 +1514,14 @@
     } else FX.wood(c, 0, 0, w, h, T.plank, T.plankDark, 30);
   }
 
-  function drawGround(clock) {
+  /** The ground from `from` to `to` along the level: everything on it that keeps still. */
+  function paintGround(from, to) {
     const L = lvl();
     const T = theme();
     for (const s of L.solids) {
-      if (s.x + s.w < cam - 20 || s.x > cam + W + 20) continue;
-      const x0 = Math.max(s.x, cam - 20);
-      const x1 = Math.min(s.x + s.w, cam + W + 20);
+      if (s.x + s.w < from || s.x > to) continue;
+      const x0 = Math.max(s.x, from);
+      const x1 = Math.min(s.x + s.w, to);
       ctx.fillStyle = T.dirt;
       ctx.fillRect(x0, s.y, x1 - x0, H - s.y + 10);
       // Layers in the earth, getting darker, with stones set in them.
@@ -1477,27 +1566,11 @@
       ctx.fillRect(x0, s.y - 4, x1 - x0, 7);
       ctx.fillStyle = 'rgba(255,255,240,0.3)';
       ctx.fillRect(x0, s.y - 4, x1 - x0, 1.5);
-      drawEdging(s, x0, x1, clock);
+      drawEdging(s, x0, x1);
       for (let x = Math.floor(x0 / 18) * 18; x < x1; x += 18) {
-        if (T.lava) {
-          // Glowing cracks.
-          if (hash(x) > 0.8) { ctx.fillStyle = `rgba(255,110,30,${0.5 + 0.3 * Math.sin(clock * 2 + x)})`; ctx.fillRect(x, s.y + 6, 10, 2); }
-          continue;
-        }
         if (T.caps) {
           ellipse(x + 9, s.y - 3, 10, 4 + hash(x) * 2, T.topLight);
           continue;
-        }
-        if (T.flowers && hash(x + 0.5) > 0.93 && x > s.x + 10 && x < s.x + s.w - 10) {
-          ctx.strokeStyle = '#2f7a2b';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(x + 4, s.y - 2);
-          ctx.lineTo(x + 4, s.y - 16);
-          ctx.stroke();
-          const petal = ['#ff7ab8', '#ffd23f', '#ffffff', '#b98cff'][Math.floor(hash(x + 2) * 4)];
-          for (let k = 0; k < 5; k++) ellipse(x + 4 + Math.cos(k * 1.256 + clock) * 4, s.y - 18 + Math.sin(k * 1.256 + clock) * 4, 3, 3, petal);
-          ellipse(x + 4, s.y - 18, 2.4, 2.4, '#e09a1a');
         }
         const inside = x > s.x + 10 && x < s.x + s.w - 10;
         if (T.cacti && inside && hash(x + 0.5) > 0.96) {
@@ -1524,17 +1597,113 @@
           ellipse(x + 4.5, s.y - 34, 5, 5, 'rgba(255,255,255,0.6)');
         }
         if (T.craters && inside && hash(x + 0.5) > 0.95) ellipse(x + 6, s.y + 14 + hash(x) * 20, 12, 5, T.stone);
-        if (T.trees && hash(x + 0.7) > 0.95 && x > s.x + 10 && x < s.x + s.w - 10) {
-          // Little glowing toadstools.
-          ctx.fillStyle = '#e8e0c8';
-          ctx.fillRect(x + 3, s.y - 10, 3, 8);
-          ellipse(x + 4.5, s.y - 10, 7, 4, `rgba(140,230,255,${0.7 + 0.3 * Math.sin(clock * 2 + x)})`);
-        }
       }
       // Dark edges where the ground drops away (icicles on the Peaks).
       ctx.fillStyle = 'rgba(0,0,0,0.18)';
       if (s.x >= x0) ctx.fillRect(s.x, s.y, 6, H - s.y);
       if (s.x + s.w <= x1) ctx.fillRect(s.x + s.w - 6, s.y, 6, H - s.y);
+    }
+  }
+
+  function paintPlatform(p, T) {
+    if (!T.caps) {
+      // Legs, going off into the shade.
+      for (const lx of [p.x + 7, p.x + p.w - 15]) {
+        ctx.fillStyle = FX.INK;
+        ctx.globalAlpha = 0.75;
+        ctx.fillRect(lx - 1, p.y + 16, 10, 25);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = air().made === 'candy' ? '#e8a8c8' : T.plankDark;
+        ctx.fillRect(lx, p.y + 16, 8, 24);
+        ctx.fillStyle = 'rgba(255,240,205,0.2)';
+        ctx.fillRect(lx, p.y + 16, 2, 24);
+        ctx.fillStyle = 'rgba(26,18,40,0.4)';
+        ctx.fillRect(lx, p.y + 16, 8, 8);
+      }
+    }
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.fillStyle = FX.INK;
+    ctx.beginPath();
+    ctx.roundRect(-2, -3, p.w + 4, 22, 3);
+    ctx.fill();
+    drawBoard(ctx, p.w, 17, T);
+    ctx.restore();
+    ctx.fillStyle = T.top;
+    ctx.beginPath();
+    ctx.roundRect(p.x - 3, p.y - 4, p.w + 6, 8, 3);
+    for (let x = p.x; x < p.x + p.w - 8; x += 13) {
+      ctx.moveTo(x, p.y + 3);
+      ctx.quadraticCurveTo(x + 6, p.y + 6 + hash(x) * 8, x + 13, p.y + 3);
+    }
+    ctx.fill();
+    ctx.fillStyle = T.topLight;
+    ctx.beginPath();
+    ctx.roundRect(p.x - 3, p.y - 4, p.w + 6, 5, 2.5);
+    ctx.fill();
+    if (T.caps) {
+      ctx.fillStyle = '#d6ecff';
+      for (let x = p.x + 6; x < p.x + p.w - 4; x += 14) {
+        ctx.beginPath();
+        ctx.moveTo(x, p.y + 17);
+        ctx.lineTo(x + 4, p.y + 28 + hash(x) * 8);
+        ctx.lineTo(x + 8, p.y + 17);
+        ctx.fill();
+      }
+    }
+  }
+
+  /** The highest anything on the ground reaches between x0 and x1. */
+  const groundTop = (x0, x1) => Math.min(H - 1, ...lvl().solids.filter((s) => s.x < x1 + 60 && s.x + s.w > x0 - 60).map((s) => s.y)) - (theme().palms ? 96 : 50);
+
+  function drawGround(clock) {
+    const L = lvl();
+    const T = theme();
+    ctx.save();
+    ctx.translate(FX.snap(cam), 0); // back to the screen's left edge
+    FX.strip(ctx, W, cam, {
+      key: `ground|${lvl().theme}`,
+      length: A.LEVEL_END + 60,
+      y0: groundTop,
+      y1: H,
+      draw(c, x0, x1) {
+        const real = ctx;
+        ctx = c;
+        // A bit over each side, for what stands across a join.
+        try { paintGround(x0 - 60, x1 + 60); } finally { ctx = real; }
+      },
+    });
+    ctx.restore();
+    // What moves on it: glowing cracks, flowers turning, toadstools.
+    if (T.lava || T.flowers || T.trees) {
+      for (const s of L.solids) {
+        if (s.x + s.w < cam - 20 || s.x > cam + W + 20) continue;
+        const x0 = Math.max(s.x, cam - 20);
+        const x1 = Math.min(s.x + s.w, cam + W + 20);
+        for (let x = Math.floor(x0 / 18) * 18; x < x1; x += 18) {
+          if (T.lava && hash(x) > 0.8) {
+            ctx.fillStyle = `rgba(255,110,30,${0.5 + 0.3 * Math.sin(clock * 2 + x)})`;
+            ctx.fillRect(x, s.y + 6, 10, 2);
+          }
+          if (T.flowers && hash(x + 0.5) > 0.93 && x > s.x + 10 && x < s.x + s.w - 10) {
+            ctx.strokeStyle = '#2f7a2b';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x + 4, s.y - 2);
+            ctx.lineTo(x + 4, s.y - 16);
+            ctx.stroke();
+            const petal = ['#ff7ab8', '#ffd23f', '#ffffff', '#b98cff'][Math.floor(hash(x + 2) * 4)];
+            for (let k = 0; k < 5; k++) ellipse(x + 4 + Math.cos(k * 1.256 + clock) * 4, s.y - 18 + Math.sin(k * 1.256 + clock) * 4, 3, 3, petal);
+            ellipse(x + 4, s.y - 18, 2.4, 2.4, '#e09a1a');
+          }
+          if (T.trees && hash(x + 0.7) > 0.95 && x > s.x + 10 && x < s.x + s.w - 10) {
+            // Little glowing toadstools.
+            ctx.fillStyle = '#e8e0c8';
+            ctx.fillRect(x + 3, s.y - 10, 3, 8);
+            ellipse(x + 4.5, s.y - 10, 7, 4, `rgba(140,230,255,${0.7 + 0.3 * Math.sin(clock * 2 + x)})`);
+          }
+        }
+      }
     }
     L.platforms.forEach((p, k) => {
       if (p.x + p.w < cam - 20 || p.x > cam + W + 20) return;
@@ -1546,50 +1715,12 @@
         for (let n = 0; n < 3; n++) drawStar(p.x + ((t * 30 + n * 37) % p.w), p.y - 4 + Math.sin(t * 3 + n) * 4, 3, '#fff6c8');
         return;
       }
-      if (!T.caps) {
-        // Legs, going off into the shade.
-        for (const lx of [p.x + 7, p.x + p.w - 15]) {
-          ctx.fillStyle = FX.INK;
-          ctx.globalAlpha = 0.75;
-          ctx.fillRect(lx - 1, p.y + 16, 10, 25);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = air().made === 'candy' ? '#e8a8c8' : T.plankDark;
-          ctx.fillRect(lx, p.y + 16, 8, 24);
-          ctx.fillStyle = 'rgba(255,240,205,0.2)';
-          ctx.fillRect(lx, p.y + 16, 2, 24);
-          ctx.fillStyle = 'rgba(26,18,40,0.4)';
-          ctx.fillRect(lx, p.y + 16, 8, 8);
-        }
-      }
-      FX.picture(ctx, `board|${lvl().theme}|${p.w}|${hash(p.x).toFixed(3)}`, p.x, p.y, p.w, 17, 4, (c) => {
-        c.fillStyle = FX.INK;
-        c.beginPath();
-        c.roundRect(-2, -3, p.w + 4, 22, 3);
-        c.fill();
-        drawBoard(c, p.w, 17, T);
+      FX.picture(ctx, `platform|${lvl().theme}|${k}`, p.x, p.y, p.w, 42, 6, (c) => {
+        const real = ctx;
+        ctx = c;
+        ctx.translate(-p.x, -p.y);
+        try { paintPlatform(p, T); } finally { ctx = real; }
       });
-      ctx.fillStyle = T.top;
-      ctx.beginPath();
-      ctx.roundRect(p.x - 3, p.y - 4, p.w + 6, 8, 3);
-      for (let x = p.x; x < p.x + p.w - 8; x += 13) {
-        ctx.moveTo(x, p.y + 3);
-        ctx.quadraticCurveTo(x + 6, p.y + 6 + hash(x) * 8, x + 13, p.y + 3);
-      }
-      ctx.fill();
-      ctx.fillStyle = T.topLight;
-      ctx.beginPath();
-      ctx.roundRect(p.x - 3, p.y - 4, p.w + 6, 5, 2.5);
-      ctx.fill();
-      if (T.caps) {
-        ctx.fillStyle = '#d6ecff';
-        for (let x = p.x + 6; x < p.x + p.w - 4; x += 14) {
-          ctx.beginPath();
-          ctx.moveTo(x, p.y + 17);
-          ctx.lineTo(x + 4, p.y + 28 + hash(x) * 8);
-          ctx.lineTo(x + 8, p.y + 17);
-          ctx.fill();
-        }
-      }
     });
     drawSigns();
   }
@@ -1604,7 +1735,7 @@
       const w = Math.max(150, ctx.measureText(text).width + 34); // the Gingerbread Giant has a long name
       const left = x + 5 - w / 2;
       const metal = air().made === 'metal';
-      FX.picture(ctx, `sign|${metal}|${Math.round(w)}`, left, y - 104, w + 20, 104, 5, (c) => {
+      FX.picture(ctx, `sign|${metal}|${text}`, left, y - 104, w + 20, 104, 5, (c) => {
         const post = w / 2 - 9;
         const face = (px, py, pw, ph, plank) => (metal ? FX.metal(c, px, py, pw, ph, '#9aa4b4', '#4a5260', plank) : FX.wood(c, px, py, pw, ph, '#c98a4a', '#7d4820', plank));
         c.fillStyle = FX.INK;
@@ -1631,12 +1762,14 @@
         c.lineWidth = 2.5;
         c.lineJoin = 'round';
         c.stroke();
+        // Painted on: a light edge below the letters, as if cut in.
+        c.font = '18px Bangers, Anton, Impact, sans-serif';
+        c.textAlign = 'center';
+        c.fillStyle = 'rgba(255,236,200,0.55)';
+        c.fillText(text, x + 9 - left, 28);
+        c.fillStyle = metal ? '#1f2636' : '#3a1e0c';
+        c.fillText(text, x + 9 - left, 27);
       });
-      // Painted on: a light edge below the letters, as if cut in.
-      ctx.fillStyle = 'rgba(255,236,200,0.55)';
-      ctx.fillText(text, x + 9, y - 76);
-      ctx.fillStyle = metal ? '#1f2636' : '#3a1e0c';
-      ctx.fillText(text, x + 9, y - 77);
     };
     sign(330, A.GROUND_Y, `To ${B.name}’s ring`);
     sign(L.arenaX - 220, A.GROUND_Y, 'Boss ahead!');
@@ -1649,18 +1782,8 @@
     arenaRopes.forEach((r, k) => r.pluck((x - lvl().arenaX - 14) / (W - 28), power * (1 - k * 0.2), now));
   }
 
-  function drawArenaBack(clock) {
-    const L = lvl();
-    const ax = L.arenaX;
-    if (cam + W < ax - 40) return;
-    const fy = A.GROUND_Y;
-    if (snap && snap.boss) {
-      for (const [x, side] of [[ax + 250, 1], [ax + 750, -1]]) {
-        const swing = side * Math.sin(clock * 0.7);
-        FX.beam(ctx, x + swing * 60, 0, x + swing * 120, fy, 140, '255,246,200', 0.34, clock, 18);
-      }
-    }
-    // The banner: cloth, hung from two cords.
+  /** The banner over the boss's ring: cloth, hung from two cords. */
+  function paintBanner(ax, name) {
     ctx.strokeStyle = FX.INK;
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -1680,23 +1803,44 @@
     ctx.strokeRect(ax + 316, 66, 368, 42);
     ctx.font = '32px Bangers, Anton, Impact, sans-serif';
     ctx.textAlign = 'center';
-    FX.label(ctx, `${A.BOSSES[L.boss].name.toUpperCase()}’S RING`, ax + 500, 98, '#ffd23f');
+    FX.label(ctx, `${name.toUpperCase()}’S RING`, ax + 500, 98, '#ffd23f');
+  }
+
+  function drawArenaBack(clock) {
+    const L = lvl();
+    const ax = L.arenaX;
+    if (cam + W < ax - 40) return;
+    const fy = A.GROUND_Y;
+    if (snap && snap.boss) {
+      for (const [x, side] of [[ax + 250, 1], [ax + 750, -1]]) {
+        const swing = side * Math.sin(clock * 0.7);
+        FX.beam(ctx, x + swing * 60, 0, x + swing * 120, fy, 140, '255,246,200', 0.34, clock, 18);
+      }
+    }
+    FX.picture(ctx, `banner|${L.boss}`, ax + 310, 0, 380, 116, 4, (c) => {
+      const real = ctx;
+      ctx = c;
+      ctx.translate(-ax - 310, 0);
+      try { paintBanner(ax, A.BOSSES[L.boss].name); } finally { ctx = real; }
+    });
     const now = performance.now();
     ['#e03a3e', '#f4f1ea', '#2f76e8'].forEach((c, k) => {
       FX.drawRope(ctx, arenaRopes[k], now, ax + 14, fy - 150 + k * 40, ax + W - 14, fy - 150 + k * 40, 5, c, 6);
     });
     for (const x of [ax + 14, ax + W - 14]) {
-      FX.picture(ctx, 'post', x - 7, fy - 170, 14, 170, 4, (c) => {
+      FX.picture(ctx, 'post', x - 7, fy - 170, 14, 170, 12, (c) => {
         c.fillStyle = FX.INK;
         c.fillRect(-2, -2, 18, 174);
         FX.metal(c, 0, 0, 14, 170, '#cfd6e0', '#5a6274', 200);
+        c.fillStyle = '#e03a3e';
+        c.beginPath();
+        c.roundRect(-3, -8, 20, 17, 4);
+        c.fill();
+        FX.volume(c, 7, 0, 10, 9);
+        c.strokeStyle = FX.INK;
+        c.lineWidth = 2;
+        c.stroke();
       });
-      ctx.fillStyle = '#e03a3e';
-      ctx.beginPath();
-      ctx.roundRect(x - 10, fy - 178, 20, 17, 4);
-      ctx.fill();
-      FX.volume(ctx, x, fy - 170, 10, 9);
-      ink(2);
     }
   }
 
@@ -4768,6 +4912,15 @@
 
   // ---- HUD ---------------------------------------------------------------------
 
+  /** The little gloves of the HUD, always the same: painted once. */
+  function hudGlove(x, y, s) {
+    FX.picture(ctx, `glove|${s}`, x - 16, y - 14, 32, 32, 0, (c) => {
+      const real = ctx;
+      ctx = c;
+      try { glove(16, 14, s, '#e03a3e'); } finally { ctx = real; }
+    });
+  }
+
   let bossTrail = null; // what the boss has just lost, draining away behind its bar
   function drawHud(s, clock) {
     const pal = art().PALETTE;
@@ -4806,7 +4959,7 @@
     FX.label(ctx, score, W - 16, 36, '#ffd23f', 6);
     const lives = s.lives;
     const shown = Math.min(lives, 6);
-    for (let k = 0; k < shown; k++) glove(W - 26 - k * 26, 56, 0.9, '#e03a3e');
+    for (let k = 0; k < shown; k++) hudGlove(W - 26 - k * 26, 56, 0.9);
     if (lives > 6) {
       ctx.font = '18px Bangers, Anton, Impact, sans-serif';
       FX.label(ctx, `x${lives}`, W - 26 - 5 * 26 - 18, 62, '#ffffff');
@@ -4829,7 +4982,7 @@
       const bx = s.players.length > 2 ? 12 : W / 2 - (s.players.length > 1 ? 132 : 150);
       const by = s.players.length > 2 ? 72 : 18;
       FX.bar(ctx, bx, by, 300, 8, { frac: k, color: '#ffd23f' });
-      glove(bx + 300 * k, by + 4, 0.7, '#e03a3e');
+      hudGlove(bx + 300 * k, by + 4, 0.7);
       ctx.font = '13px Barlow, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
@@ -4931,18 +5084,13 @@
 
     ctx.save();
     if (shake > 0.3) {
-      const by = Math.min(shake, 16) * (FX.calm() ? 0.25 : 1);
-      // A touch bigger, so the edges don't show.
-      const zoom = 1 + (by * 1.2) / H;
-      ctx.translate(W / 2 + (Math.random() - 0.5) * by, H / 2 + (Math.random() - 0.5) * by);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-W / 2, -H / 2);
+      FX.shakeBy(ctx, W, H, Math.min(shake, 16) * (FX.calm() ? 0.25 : 1));
       shake *= 0.88;
     }
     drawSky(clock);
     drawThemeOverlay(s, clock);
     ctx.save();
-    ctx.translate(-Math.round(cam), 0);
+    ctx.translate(-FX.snap(cam), 0);
     drawArenaBack(clock);
     drawGround(clock);
     drawDoorsAndRocks(clock);

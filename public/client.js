@@ -1895,7 +1895,7 @@
       drawFighterBody(f, t, clock, P, c, hurt, echo);
     } else {
       const box = P.fall || P.spin !== undefined || P.wobble ? [-300, -340, 300, 300]
-        : [f.dragon || f.vampire || f.lion || f.rugby ? -170 : -100, -320, P.kick || f.sword || f.dragon ? 360 : 230, 34];
+        : [f.dragon || f.vampire || f.lion || f.rugby ? -170 : -90, -320, P.kick || f.sword || f.dragon ? 360 : Math.max(110, P.front.x + P.lean * 0.4 + 50), 34];
       const base = ctx;
       const put = (art) => {
         ctx = art;
@@ -1905,6 +1905,12 @@
     }
     ctx.restore();
   }
+
+  let small = false; // drawn small, for the adventure
+  /** Whether to draw the finest lines: up close, or if there's time to spare. */
+  const closeUp = () => FX.fine() || (!small && FX.slowness() < 3);
+  /** At a low resolution the ink round a small boxer is under a pixel wide: not worth the time. */
+  const inked = () => !small || FX.slowness() < 2;
 
   /** The boxer, in their own frame (see "Fighters" above); drawFighter shades and outlines the lot. */
   function drawFighterBody(f, t, clock, P, c, hurt, echo) {
@@ -2017,14 +2023,17 @@
     FX.volume(ctx, hipX, hipY, 36, 32);
     ink();
     // Creases, and a stripe down the side.
-    ctx.strokeStyle = 'rgba(26,22,74,0.3)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(hipX - 12, hipY - 16);
-    ctx.lineTo(hipX - 17, hipY + 18);
-    ctx.moveTo(hipX + 6, hipY - 14);
-    ctx.lineTo(hipX + 9, hipY + 8);
-    ctx.stroke();
+    const close = closeUp();
+    if (close) {
+      ctx.strokeStyle = 'rgba(26,22,74,0.3)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(hipX - 12, hipY - 16);
+      ctx.lineTo(hipX - 17, hipY + 18);
+      ctx.moveTo(hipX + 6, hipY - 14);
+      ctx.lineTo(hipX + 9, hipY + 8);
+      ctx.stroke();
+    }
     ctx.strokeStyle = c.trim;
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -2044,22 +2053,24 @@
     FX.volume(ctx, (hipX + shX) / 2, shoulderY + 34, 34, 46);
     ink();
     // Chest and stomach muscles.
-    const mx = lerp(shX, hipX, 0.55);
-    ctx.strokeStyle = 'rgba(58,24,40,0.38)';
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(shX - 10, shoulderY + 23);
-    ctx.quadraticCurveTo(shX - 1, shoulderY + 30, shX + 6, shoulderY + 22);
-    ctx.quadraticCurveTo(shX + 16, shoulderY + 31, shX + 24, shoulderY + 21);
-    ctx.moveTo(mx + 7, shoulderY + 34);
-    ctx.lineTo(hipX + 7, hipY - 32);
-    ctx.moveTo(mx, shoulderY + 43);
-    ctx.lineTo(mx + 15, shoulderY + 43);
-    ctx.moveTo(mx - 1, shoulderY + 54);
-    ctx.lineTo(mx + 14, shoulderY + 54);
-    ctx.stroke();
-    ctx.lineCap = 'butt';
+    if (close) {
+      const mx = lerp(shX, hipX, 0.55);
+      ctx.strokeStyle = 'rgba(58,24,40,0.38)';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(shX - 10, shoulderY + 23);
+      ctx.quadraticCurveTo(shX - 1, shoulderY + 30, shX + 6, shoulderY + 22);
+      ctx.quadraticCurveTo(shX + 16, shoulderY + 31, shX + 24, shoulderY + 21);
+      ctx.moveTo(mx + 7, shoulderY + 34);
+      ctx.lineTo(hipX + 7, hipY - 32);
+      ctx.moveTo(mx, shoulderY + 43);
+      ctx.lineTo(mx + 15, shoulderY + 43);
+      ctx.moveTo(mx - 1, shoulderY + 54);
+      ctx.lineTo(mx + 14, shoulderY + 54);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
     // The waistband, over the bottom of the torso.
     ctx.fillStyle = FX.INK;
     ctx.fillRect(hipX - 32, hipY - 30, 64, 12);
@@ -2108,11 +2119,13 @@
     ctx.beginPath();
     ctx.ellipse(hx - 3, hy - 9, 19, 14, -0.15, Math.PI, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,240,205,0.28)'; // a shine on the hair
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(hx - 3, hy - 9, 14, 9, -0.15, Math.PI * 1.15, Math.PI * 1.6);
-    ctx.stroke();
+    if (close) {
+      ctx.strokeStyle = 'rgba(255,240,205,0.28)'; // a shine on the hair
+      ctx.beginPath();
+      ctx.ellipse(hx - 3, hy - 9, 14, 9, -0.15, Math.PI * 1.15, Math.PI * 1.6);
+      ctx.stroke();
+    }
     ctx.strokeStyle = c.hair; // a brow, set for a fight
     ctx.beginPath();
     ctx.moveTo(hx + 4, hy - 9);
@@ -2258,6 +2271,7 @@
 
   /** Inks the edge of the path just filled. */
   function ink(width = 2.5) {
+    if (!inked()) return;
     ctx.strokeStyle = FX.INK;
     ctx.lineWidth = width;
     ctx.lineJoin = 'round';
@@ -2267,12 +2281,16 @@
   function limbStroke(color, width) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = FX.INK;
-    ctx.lineWidth = width + 4;
-    ctx.stroke();
+    if (inked()) {
+      ctx.strokeStyle = FX.INK;
+      ctx.lineWidth = width + 4;
+      ctx.stroke();
+    }
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.stroke();
+    ctx.lineJoin = 'miter';
+    if (!FX.fine()) return;
     const side = ctx.getTransform().a < 0 ? -1 : 1;
     ctx.save();
     ctx.translate(-side * width * 0.16, -width * 0.14);
@@ -2282,7 +2300,6 @@
       ctx.stroke();
     }
     ctx.restore();
-    ctx.lineJoin = 'miter';
   }
 
   function mix(a, b, k) {
@@ -2356,7 +2373,7 @@
     ctx.beginPath();
     ctx.roundRect(glove.x - 16, glove.y - 9, 9, 18, 3);
     ctx.fill();
-    ink(2);
+    if (closeUp()) ink(2);
     ctx.fillStyle = gloveColor;
     ctx.beginPath();
     ctx.ellipse(glove.x + 4, glove.y, 17, 15, 0, 0, Math.PI * 2);
@@ -2367,7 +2384,7 @@
     ctx.beginPath();
     ctx.ellipse(glove.x + 2, glove.y + 5, 9, 5.5, 0.35, 0, Math.PI * 2);
     ctx.fill();
-    ink(1.8);
+    if (closeUp()) ink(1.8);
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
     ctx.beginPath();
     ctx.ellipse(glove.x + 5, glove.y - 8, 6, 2.6, -0.2, 0, Math.PI * 2);
@@ -2407,7 +2424,7 @@
       x.scale(curDpr, curDpr);
       const saved = ctx;
       ctx = x;
-      try { draw(); } finally { ctx = saved; }
+      try { FX.properly(draw); } finally { ctx = saved; }
       L = layerCache[name] = { key: full, c };
     }
     ctx.drawImage(L.c, 0, 0, W, H);
@@ -2483,13 +2500,31 @@
       window.BoxerVenues.drawSide(ctx, W, H, scenery, clock, sceneGeo(), G.PLATFORMS, curDpr);
       return;
     }
+    const plain = !FX.fine();
+    if (plain && crowdHype < 0.01 && backRopes.every((r) => r.still())) {
+      // An older machine, and nothing going on: the whole hall is one picture.
+      layer('sideAll', '', () => {
+        drawSideBack();
+        paintCrowd(0);
+        drawBeams(0);
+        drawSideFront();
+        drawBackRopes();
+        drawSidePosts();
+      });
+      drawFlashes();
+      return;
+    }
     layer('sideBack', '', drawSideBack);
     drawSideCrowd(clock);
     drawBeams(clock);
     layer('sideFront', '', drawSideFront);
+    drawBackRopes();
+    layer('sidePosts', '', drawSidePosts);
+  }
+
+  function drawBackRopes() {
     const now = performance.now();
     ['#e0393f', '#f4f1ea', '#2f6fd8'].forEach((color, k) => FX.drawRope(ctx, backRopes[k], now, 60, 262 + k * 38, W - 60, 262 + k * 38, 4, color, 7));
-    layer('sidePosts', '', drawSidePosts);
   }
 
   function drawSideBack() {
@@ -2536,6 +2571,11 @@
   }
 
   function drawSideCrowd(clock) {
+    paintCrowd(clock);
+    drawFlashes();
+  }
+
+  function paintCrowd(clock) {
     for (let row = 0; row < CROWD_ROWS; row++) {
       const bob = Math.sin(clock * (2.2 + row * 0.3) + row * 1.9) * (0.8 + crowdHype * 4);
       ctx.save();
@@ -2568,6 +2608,10 @@
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** Cameras going off in the crowd. */
+  function drawFlashes() {
     if (Math.random() < 0.05 + crowdHype * 0.3) {
       flashes.push({ x: Math.random() * W, y: 140 + Math.random() * 150, life: 6 });
     }
@@ -2814,6 +2858,14 @@
         ctx.fill();
       }
     };
+    if (!FX.fine() && crowdHype < 0.01 && ringRopes.every((r) => r.still())) {
+      layer('ringAll', layout, () => {
+        paintCrowd();
+        drawRingFront();
+        drawRingRopes();
+      });
+      return;
+    }
     layer('ringBack', layout, paintCrowd);
     // Arms waving towards the ring.
     ctx.strokeStyle = '#4a4660';
@@ -5654,6 +5706,8 @@
   function drawFrame(now, stopped) {
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
+    // The adventure has its own canvas: this one's out of sight.
+    if (window.BoxerAdventureView && window.BoxerAdventureView.active()) return;
     const clock = now / 1000;
     chooseLayout();
     if (window.BoxerPerf && fighting()) window.BoxerPerf.frame(now);
@@ -5705,12 +5759,7 @@
 
     ctx.save();
     if (shake > 0.2) {
-      const by = Math.min(shake, 16) * (FX.calm() ? 0.25 : 1);
-      // A touch bigger, so the edges don't show.
-      const zoom = 1 + (by * 1.2) / H;
-      ctx.translate(W / 2 + (Math.random() - 0.5) * by, H / 2 + (Math.random() - 0.5) * by);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-W / 2, -H / 2);
+      FX.shakeBy(ctx, W, H, Math.min(shake, 16) * (FX.calm() ? 0.25 : 1));
       shake *= 0.86;
     }
     const ring = snap.mode === 'ring';
@@ -5842,6 +5891,7 @@
       const savedDisplay = display;
       const savedSnap = snap;
       ctx = target;
+      small = true;
       display = artDisplay;
       artDisplay[i].size = opts.size || 1;
       artDisplay[i].stretch = opts.squash || 0;
@@ -5856,6 +5906,7 @@
       } finally {
         ctx.restore();
         ctx = savedCtx;
+        small = false;
         display = savedDisplay;
         snap = savedSnap;
       }

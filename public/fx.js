@@ -26,8 +26,22 @@
   // crescent, with a thin rim of light on its very edge) and a dark outline,
   // and then goes on the real canvas as one picture.
 
+  // All that copying is too much for an old machine, so it only happens when
+  // there's time to spare (perf.js); otherwise the drawing goes straight on the
+  // real canvas, with just the ink round each part of it.
+  let keeping = false; // painting something once, to be copied: always done properly
+  const fine = () => keeping || !root.BoxerPerf || root.BoxerPerf.fine();
+  const slowness = () => (root.BoxerPerf ? root.BoxerPerf.level() : 0);
+  const behind = () => !!root.BoxerPerf && root.BoxerPerf.behind();
+  function properly(paint) {
+    const was = keeping;
+    keeping = true;
+    try { paint(); } finally { keeping = was; }
+  }
+
   // The canvases it's put together on, a set for each size (in steps), so a
-  // small creature doesn't pay for copying a boss-sized one.
+  // small creature doesn't pay for copying a boss-sized one. The soft light and
+  // shade are worked out at half size.
   const STEP = 96;
   let sets = new Map();
   function buffers(w, h) {
@@ -38,10 +52,10 @@
     if (!set) {
       if (sets.size >= 14) sets = new Map(); // the window's been resized, or a new level
       set = {};
-      for (const name of ['art', 'solid', 'shade', 'light', 'rim', 'out']) {
+      for (const [name, part] of [['art', 1], ['solid', 1], ['half', 2], ['edge', 2], ['out', 1]]) {
         const c = document.createElement('canvas');
-        c.width = cw;
-        c.height = ch;
+        c.width = cw / part;
+        c.height = ch / part;
         set[name] = { c, x: c.getContext('2d') };
       }
       sets.set(key, set);
@@ -68,7 +82,7 @@
    * opts.flash: 0 to 1, how white-hot it is from being hit.
    */
   function sprite(ctx, box, opts, draw) {
-    if (inSprite) { draw(ctx); return; }
+    if (inSprite || !fine()) { draw(ctx); return; }
     const m = ctx.getTransform();
     const xs = [];
     const ys = [];
@@ -79,8 +93,9 @@
     const pad = Math.ceil(4 * dpr);
     const x0 = Math.max(-pad, Math.floor(Math.min(...xs)) - pad);
     const y0 = Math.max(-pad, Math.floor(Math.min(...ys)) - pad);
-    const w = Math.min(ctx.canvas.width + pad, Math.ceil(Math.max(...xs)) + pad) - x0;
-    const h = Math.min(ctx.canvas.height + pad, Math.ceil(Math.max(...ys)) + pad) - y0;
+    // Even, so half of it is a whole number of pixels.
+    const w = Math.ceil((Math.min(ctx.canvas.width + pad, Math.ceil(Math.max(...xs)) + pad) - x0) / 2) * 2;
+    const h = Math.ceil((Math.min(ctx.canvas.height + pad, Math.ceil(Math.max(...ys)) + pad) - y0) / 2) * 2;
     if (!(w > 0 && h > 0)) return;
 
     const set = buffers(w, h);
@@ -106,46 +121,53 @@
 
     // An edge of the sprite: what's left of it when a copy, slid over by
     // (dx, dy), is cut out.
-    const edge = (name, dx, dy, color) => {
-      const B = fresh(set[name]);
-      stamp(B.x, S, 0, 0);
+    const w2 = w / 2;
+    const h2 = h / 2;
+    const M = fresh(set.half);
+    M.x.drawImage(S.c, 0, 0, w, h, 0, 0, w2, h2);
+    A.x.globalCompositeOperation = 'source-atop';
+    const edge = (dx, dy, color) => {
+      const B = fresh(set.edge);
+      B.x.drawImage(M.c, 0, 0, w2, h2, 0, 0, w2, h2);
       B.x.globalCompositeOperation = 'destination-out';
-      stamp(B.x, S, dx, dy);
+      B.x.drawImage(M.c, 0, 0, w2, h2, dx / 2, dy / 2, w2, h2);
       B.x.globalCompositeOperation = 'source-in';
       B.x.fillStyle = color;
-      B.x.fillRect(0, 0, w, h);
-      A.x.globalCompositeOperation = 'source-atop';
-      stamp(A.x, B, 0, 0);
+      B.x.fillRect(0, 0, w2, h2);
+      A.x.drawImage(B.c, 0, 0, w2, h2, 0, 0, w, h);
     };
     const u = dpr * (opts.depth || 1);
-    // An older machine that's fallen behind (perf.js) goes without the finer light.
-    const slow = root.BoxerPerf ? root.BoxerPerf.level() : 0;
-    if (slow < 3) edge('shade', -5 * u, -5 * u, 'rgba(26,22,84,0.34)');
-    if (slow < 2) edge('light', 3 * u, 3.5 * u, 'rgba(255,232,180,0.4)');
-    if (slow < 1) edge('rim', -1.4 * dpr, -0.4 * dpr, 'rgba(168,214,255,0.6)');
+    edge(-5 * u, -5 * u, 'rgba(26,22,84,0.34)');
+    edge(3 * u, 3.5 * u, 'rgba(255,232,180,0.4)');
+    edge(-1.6 * dpr, -0.5 * dpr, 'rgba(168,214,255,0.7)');
 
-    // Outline, then the sprite over it.
-    const C = fresh(set.out);
-    const r = 2 * dpr;
-    const q = r * 0.71;
-    for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r], [q, q], [-q, q], [q, -q], [-q, -q]]) stamp(C.x, S, dx, dy);
-    stamp(C.x, A, 0, 0);
-    if (opts.flash > 0.02) {
+    // Outline, then the sprite over it: straight on to the real canvas, unless
+    // it's see-through or glowing, when it has to be put together first.
+    const flash = opts.flash > 0.02;
+    const apart = flash || ctx.globalAlpha < 0.999;
+    const C = apart ? fresh(set.out) : null;
+    const to = apart ? C.x : ctx;
+    const ox = apart ? 0 : x0;
+    const oy = apart ? 0 : y0;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const r = 1.6 * dpr;
+    for (const [dx, dy] of [[r, r], [-r, r], [r, -r], [-r, -r]]) stamp(to, S, ox + dx, oy + dy);
+    stamp(to, A, ox, oy);
+    if (flash) {
       S.x.fillStyle = '#ffffff'; // still 'source-in'
       S.x.fillRect(0, 0, w, h);
       C.x.globalCompositeOperation = 'lighter';
       C.x.globalAlpha = clamp01(opts.flash) * (calm() ? 0.3 : 0.65);
       stamp(C.x, S, 0, 0);
     }
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(C.c, 0, 0, w, h, x0, y0, w, h);
+    if (apart) stamp(ctx, C, x0, y0);
     ctx.restore();
   }
 
   /** Rounds off the shape that was just filled (still ctx's path): light on its top left, shade at its bottom right. */
   function volume(ctx, x, y, rx, ry = rx, k = 1) {
+    if (!fine()) return;
     // The light stays top left, whichever way round the drawing is.
     const m = ctx.getTransform();
     const side = m.a < 0 ? -1 : 1;
@@ -196,22 +218,22 @@
       ctx.rotate(b.dir);
       ctx.globalAlpha *= clamp01((1 - t) * 2.2);
       ctx.lineCap = 'round';
+      ctx.beginPath();
       for (let k = 0; k < 7; k++) {
         const a = (k - 3) * 0.3 + (hash(b.seed + k) - 0.5) * 0.2;
         const far = b.size * (1.25 + t * 1.5 + hash(b.seed + k * 3) * 0.4);
         const len = b.size * 0.6 * (1 - t);
         const c = Math.cos(a);
         const s = Math.sin(a);
-        ctx.beginPath();
         ctx.moveTo(c * far, s * far);
         ctx.lineTo(c * (far + len), s * (far + len));
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = b.size * 0.15 + 2;
-        ctx.stroke();
-        ctx.strokeStyle = b.color;
-        ctx.lineWidth = b.size * 0.09 + 0.5;
-        ctx.stroke();
       }
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = b.size * 0.15 + 2;
+      ctx.stroke();
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = b.size * 0.09 + 0.5;
+      ctx.stroke();
       const star = (r) => {
         ctx.beginPath();
         for (let k = 0; k < 18; k++) {
@@ -269,7 +291,7 @@
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(5, tx.size * 0.26);
     ctx.strokeStyle = INK;
-    ctx.strokeText(tx.text, 0, 2.5); // a hard shadow, just below
+    if (fine()) ctx.strokeText(tx.text, 0, 2.5); // a hard shadow, just below
     ctx.strokeText(tx.text, 0, 0);
     ctx.fillStyle = tx.color;
     ctx.fillText(tx.text, 0, 0);
@@ -278,6 +300,26 @@
 
   // ---- Bars and panels -----------------------------------------------------------
 
+  /** The empty part of a bar, and its frame. */
+  function barBack(ctx, w, h, r, rim) {
+    const rr = (px, py, pw, ph, pr) => { ctx.beginPath(); ctx.roundRect(px, py, pw, ph, pr); };
+    ctx.fillStyle = 'rgba(8,6,16,0.4)';
+    rr(-rim, -rim + 3.5, w + rim * 2, h + rim * 2, r + rim);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    rr(-rim, -rim, w + rim * 2, h + rim * 2, r + rim);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    rr(-rim + 0.5, -rim + 0.5, w + rim * 2 - 1, h + rim * 2 - 1, r + rim);
+    ctx.stroke();
+    ctx.fillStyle = '#373049';
+    rr(0, 0, w, h, r);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(1, 0, w - 2, h * 0.3);
+  }
+
   /**
    * A bevelled bar with a drop shadow.
    * o: { frac, color, trail (what was just lost), right (empties from the left) }
@@ -285,22 +327,8 @@
   function bar(ctx, x, y, w, h, o) {
     const r = Math.min(5, h / 2);
     const rim = h > 9 ? 3 : 2;
+    picture(ctx, `bar|${w}|${h}`, x, y, w, h, 8, (c) => barBack(c, w, h, r, rim));
     const rr = (px, py, pw, ph, pr) => { ctx.beginPath(); ctx.roundRect(px, py, pw, ph, pr); };
-    ctx.fillStyle = 'rgba(8,6,16,0.4)';
-    rr(x - rim, y - rim + 3.5, w + rim * 2, h + rim * 2, r + rim);
-    ctx.fill();
-    ctx.fillStyle = INK;
-    rr(x - rim, y - rim, w + rim * 2, h + rim * 2, r + rim);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1;
-    rr(x - rim + 0.5, y - rim + 0.5, w + rim * 2 - 1, h + rim * 2 - 1, r + rim);
-    ctx.stroke();
-    ctx.fillStyle = '#373049';
-    rr(x, y, w, h, r);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.fillRect(x + 1, y, w - 2, h * 0.3);
     const fill = (frac, color) => {
       const fw = w * clamp01(frac);
       if (fw < 0.5) return;
@@ -330,6 +358,9 @@
 
   /** A dark panel for the HUD, with a bevelled edge and a drop shadow. */
   function panel(ctx, x, y, w, h, accent) {
+    picture(ctx, `panel|${w}|${h}|${accent}`, x, y, w, h, 4, (c) => panelArt(c, 0, 0, w, h, accent));
+  }
+  function panelArt(ctx, x, y, w, h, accent) {
     const rr = (px, py, pw, ph, pr) => { ctx.beginPath(); ctx.roundRect(px, py, pw, ph, pr); };
     ctx.fillStyle = 'rgba(8,6,16,0.35)';
     rr(x, y + 3, w, h, 7);
@@ -369,6 +400,18 @@
 
   /** HUD words, with a dark edge to stand out on any sky. */
   function label(ctx, text, x, y, color, width = 4) {
+    // Painted once and copied: outlined letters are slow to draw.
+    const w = Math.ceil(ctx.measureText(text).width);
+    const size = parseFloat(ctx.font.match(/([\d.]+)px/)[1]);
+    const from = ctx.textAlign === 'right' ? w : ctx.textAlign === 'center' ? w / 2 : 0;
+    const { font, textAlign } = ctx;
+    picture(ctx, `label|${text}|${font}|${textAlign}|${color}|${width}`, x - from, y - size, w, size * 1.3, 6, (c) => {
+      c.font = font;
+      c.textAlign = textAlign;
+      labelArt(c, text, from, size, color, width);
+    });
+  }
+  function labelArt(ctx, text, x, y, color, width) {
     ctx.lineJoin = 'round';
     ctx.lineWidth = width;
     ctx.strokeStyle = INK;
@@ -406,6 +449,14 @@
 
   /** Draws a rope from (x0, y0) to (x1, y1), sagging by `sag`, thick and round. axis 'y': it wobbles up and down; 'x': side to side. */
   function drawRope(ctx, rope, now, x0, y0, x1, y1, sag, color, width, axis = 'y') {
+    if (rope && rope.still()) {
+      // At rest (the usual) it's a picture.
+      const w = x1 - x0;
+      const h = y1 - y0 + sag;
+      picture(ctx, `rope|${w}|${h}|${sag}|${color}|${width}`, x0, y0, w, h, width + 3, (c) => ropeArt(c, null, now, 0, 0, w, y1 - y0, sag, color, width, axis));
+    } else ropeArt(ctx, rope, now, x0, y0, x1, y1, sag, color, width, axis);
+  }
+  function ropeArt(ctx, rope, now, x0, y0, x1, y1, sag, color, width, axis) {
     ctx.beginPath();
     const n = rope && !rope.still() ? 30 : 12;
     for (let k = 0; k <= n; k++) {
@@ -422,6 +473,7 @@
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.stroke();
+    if (!fine()) return; // it's moving too fast to see the finer light on it
     ctx.save();
     const gleam = width * 0.24;
     ctx.translate(0, width * 0.26);
@@ -439,6 +491,16 @@
 
   /** A soft beam from a lamp at (x, y) down to (tx, ty), spread `half` either side, with dust drifting in it. */
   function beam(ctx, x, y, tx, ty, half, rgb, alpha, clock, motes) {
+    if (!fine()) {
+      ctx.fillStyle = `rgba(${rgb},${alpha * 0.36})`;
+      ctx.beginPath();
+      ctx.moveTo(x - 5, y);
+      ctx.lineTo(x + 5, y);
+      ctx.lineTo(tx + half * 0.7, ty);
+      ctx.lineTo(tx - half * 0.7, ty);
+      ctx.fill();
+      return;
+    }
     const g = ctx.createLinearGradient(x, y, tx, ty);
     g.addColorStop(0, `rgba(${rgb},${alpha * 0.45})`);
     g.addColorStop(0.6, `rgba(${rgb},${alpha * 0.2})`);
@@ -594,29 +656,124 @@
     ctx.restore();
   }
 
-  // Textured things are painted once and then copied, like the scenery.
-  let pictures = new Map();
+  // Textured things are painted once and then copied, like the scenery. The
+  // ones used longest ago make way for new ones, whose canvases they pass on.
+  const pictures = new Map();
+  const MOST = 96;
+  // Words painted before their lettering had loaded are painted again.
+  if (root.document && root.document.fonts) root.document.fonts.addEventListener('loadingdone', () => pictures.clear());
+  function painted(key, w, h, draw) {
+    let p = pictures.get(key);
+    if (p) {
+      pictures.delete(key); // to the back of the queue
+      pictures.set(key, p);
+      return p;
+    }
+    if (pictures.size >= MOST) {
+      const [oldest, c] = pictures.entries().next().value;
+      pictures.delete(oldest);
+      p = c;
+    } else p = document.createElement('canvas');
+    p.width = w; // (which wipes it, too)
+    p.height = h;
+    properly(() => draw(p.getContext('2d')));
+    pictures.set(key, p);
+    return p;
+  }
   /** A w x h picture made by draw(ctx) (with `pad` round it), put at (x, y). */
   function picture(ctx, key, x, y, w, h, pad, draw) {
-    const full = `${key}|${dpr}`;
-    let p = pictures.get(full);
-    if (!p) {
-      if (pictures.size > 60) pictures = new Map(); // a long game with many levels
-      p = document.createElement('canvas');
-      p.width = Math.ceil((w + pad * 2) * dpr);
-      p.height = Math.ceil((h + pad * 2) * dpr);
-      const c = p.getContext('2d');
+    const p = painted(`${key}|${dpr}`, Math.ceil((w + pad * 2) * dpr), Math.ceil((h + pad * 2) * dpr), (c) => {
       c.scale(dpr, dpr);
       c.translate(pad, pad);
       draw(c);
-      pictures.set(full, p);
-    }
+    });
     ctx.drawImage(p, x - pad, y - pad, p.width / dpr, p.height / dpr);
   }
 
+  /**
+   * Shakes the whole picture (W x H) by up to `by`: a touch bigger, so the edges
+   * don't show. An older machine gets whole pixels and no zoom, as copying
+   * scenery is much slower when it has to be stretched.
+   */
+  function shakeBy(ctx, W, H, by) {
+    const dx = (Math.random() - 0.5) * by;
+    const dy = (Math.random() - 0.5) * by;
+    if (!fine()) { ctx.translate(snap(dx), snap(dy)); return; }
+    const zoom = 1 + (by * 1.2) / H;
+    ctx.translate(W / 2 + dx, H / 2 + dy);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-W / 2, -H / 2);
+  }
+
+  /** The nearest place to v that's a whole number of the canvas's pixels. */
+  const snap = (v) => Math.round(v * dpr) / dpr;
+
+  /**
+   * Scenery that scrolls past: painted a piece at a time and copied from then
+   * on. o: {
+   *   key,
+   *   length: how long it all is,
+   *   y0, y1: the top and bottom of it (y0 can be a sum, from x0 and x1),
+   *   draw(ctx, x0, x1): paints from x0 to x1 along it,
+   * }
+   * One piece a frame is painted before it's needed, starting with the nearest,
+   * so there's never several to do at once. When the resolution changes, the
+   * old pieces do until each has been painted again.
+   */
+  const PIECE = 256;
+  const pieces = new Map();
+  let paintedAt = 0; // one a frame
+  /** Puts it on ctx, whose left edge is the screen's; `from` is how far along that is. */
+  function strip(ctx, W, from, o) {
+    const left = Math.round(from * dpr);
+    const first = Math.floor(from / PIECE);
+    const last = Math.floor((from + W) / PIECE);
+    // While the picture shakes, pieces overlap by a pixel to hide the joins.
+    const { e } = ctx.getTransform();
+    const over = Math.abs(e - Math.round(e)) < 0.01 ? 0 : 1;
+    const smooth = ctx.imageSmoothingEnabled;
+    for (let n = first; n <= last; n++) {
+      let p = pieces.get(`${o.key}|${n}`);
+      if (!p || (p.dpr !== dpr && mayPaint())) p = paintPiece(o, n);
+      const x = Math.round(n * PIECE * dpr);
+      const w = Math.round((n + 1) * PIECE * dpr) - x + over;
+      const k = p.dpr / dpr;
+      ctx.imageSmoothingEnabled = over > 0 || k !== 1; // pixel for pixel is quicker
+      ctx.drawImage(p.c, 0, 0, Math.min(p.c.width, w * k), p.c.height, (x - left) / dpr, p.top, w / dpr, p.c.height / p.dpr);
+    }
+    ctx.imageSmoothingEnabled = smooth;
+    warm(from + W, o, last + 1);
+  }
+  const mayPaint = () => performance.now() - paintedAt > (behind() ? 90 : 12);
+  /** Paints the next piece that's missing, from piece n on, if there's time this frame. */
+  function warm(from, o, n = Math.floor(from / PIECE)) {
+    if (!mayPaint()) return;
+    // Normally all the way to the end; when frames are late, only the very next.
+    const end = behind() ? Math.min(o.length, (n + 1) * PIECE) : o.length;
+    for (; n * PIECE < end; n++) {
+      if (!pieces.has(`${o.key}|${n}`)) { paintPiece(o, n); return; }
+    }
+  }
+  function paintPiece(o, n) {
+    paintedAt = performance.now();
+    const x0 = n * PIECE;
+    const top = snap(typeof o.y0 === 'function' ? o.y0(x0, x0 + PIECE) : o.y0);
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(PIECE * dpr) + 2;
+    c.height = Math.ceil((o.y1 - top) * dpr);
+    const x = c.getContext('2d');
+    x.setTransform(dpr, 0, 0, dpr, -Math.round(x0 * dpr), -top * dpr);
+    properly(() => o.draw(x, x0, x0 + PIECE + 2 / dpr));
+    const p = { c, dpr, top };
+    pieces.set(`${o.key}|${n}`, p);
+    return p;
+  }
+  /** Lets go of the last level's scenery. */
+  const clearStrips = () => pieces.clear();
+
   const api = {
     INK, calm, hash, setDpr, sprite, volume, flashAt, squash, squashNow, burst, drawBursts, streak, spring, popText,
-    bar, panel, pip, label, makeRope, drawRope, beam, fog, wood, metal, stone, picture,
+    bar, panel, pip, label, makeRope, drawRope, beam, fog, wood, metal, stone, picture, strip, warm, clearStrips, shakeBy, snap, fine, slowness, properly,
     inSprite: () => inSprite,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
