@@ -576,6 +576,7 @@
   }
 
   function showNotice(text) {
+    $('adv-menu').hidden = true;
     $('adv-result').hidden = true;
     $('adv-notice-text').textContent = text;
     $('adv-notice').hidden = false;
@@ -604,7 +605,7 @@
   // Break reminders (cheetahmoongames.com/break.js): held while a level's on
   // (client.js asks), and when one shows the menu opens, which pauses if
   // you're on your own.
-  window.BoxerAdventurePlaying = () => isActive() && !!snap && !levelOver && $('adv-menu').hidden;
+  window.BoxerAdventurePlaying = () => isActive() && !!snap && !levelOver && $('adv-menu').hidden && $('adv-notice').hidden;
   window.addEventListener('cheetahmoon:pause', () => { if (!levelOver) openMenu(); });
   $('adv-menu-btn').addEventListener('click', () => ($('adv-menu').hidden ? openMenu() : closeMenu()));
   $('adv-menu-back').addEventListener('click', closeMenu);
@@ -680,7 +681,7 @@
     if (!isActive()) return false;
     switch (msg.t) {
       case 'state': onState(msg.s, msg.e || []); return true;
-      case 'adventureOver': levelOver = true; setTimeout(() => showResult(msg.won), 400); return true;
+      case 'adventureOver': levelOver = true; $('adv-menu').hidden = true; setTimeout(() => showResult(msg.won), 400); return true;
       case 'leaderboard': setTimeout(() => showRank(msg), 500); return true;
       case 'playerLeft':
         if (snap && $('adv-result').hidden) announce(`${msg.name} left`, 'The rest play on', '#ffffff', 90);

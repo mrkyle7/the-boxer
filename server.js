@@ -31,7 +31,12 @@ const MIME = {
 };
 
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let urlPath = null;
+  try { urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { /* not a proper address */ }
+  if (urlPath === null || urlPath.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' }).end('Bad request');
+    return;
+  }
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   const filePath = path.resolve(PUBLIC_DIR, rel);
   if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
@@ -254,10 +259,23 @@ function closeRoom(room) {
   rooms.delete(room.code);
 }
 
+/** A save that was taken out but never played goes back, for its player to carry on with later. */
+function putBack(ws, save) {
+  saves.put(playerKey(ws.account, ws.guest), save).then(
+    () => send(ws, { t: 'save', save }),
+    (err) => console.error('Putting a save back:', err.message),
+  );
+}
+
 function leaveRoom(ws) {
   const room = ws.room;
   if (!room) return;
   ws.room = null;
+  if (room.resume && room.resumer === ws) {
+    // Left before it started: the save's still theirs.
+    putBack(ws, room.resume);
+    room.resume = null;
+  }
   room.players = room.players.filter((p) => p !== ws);
   const seat = room.fighters.indexOf(ws);
   if (seat !== -1) {
@@ -393,7 +411,12 @@ const handlers = {
    */
   saveQuit(ws) {
     const room = ws.room;
-    if (!room || !adventure(room) || !fighting(room)) return;
+    if (!room || !adventure(room)) return;
+    if (!fighting(room)) {
+      // It ended just as they pressed it: nothing to save.
+      leaveRoom(ws);
+      return send(ws, { t: 'saved', ok: false });
+    }
     const key = playerKey(ws.account, ws.guest);
     const save = Adventure.progress(room.game, room.fighters.indexOf(ws));
     // Leaving adds all they've gained to their total, so when they carry on,
@@ -411,10 +434,12 @@ const handlers = {
     const key = playerKey(ws.account, ws.guest);
     saves.take(key).then((save) => {
       if (!save) return send(ws, { t: 'save', save: null });
+      if (ws.readyState !== ws.OPEN) return putBack(ws, save); // gone while it loaded
       leaveRoom(ws);
       const room = createRoom(false, 'adventure');
       room.level = Math.max(0, Math.min(Adventure.LEVELS.length - 1, Math.floor(Number(save.level)) || 0));
       room.resume = save;
+      room.resumer = ws;
       addPlayer(room, ws);
       if (msg.solo) startMatch(room);
       else sendRoom(room);
@@ -507,7 +532,7 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
   scores = board;
   saves = store;
   const server = http.createServer((req, res) => {
-    const route = new URL(req.url, 'http://x').pathname;
+    const route = req.url.split('?')[0]; // (not new URL: it throws on some addresses, '//' say)
     if (route === '/api/me') {
       serveMe(auth, req, res).catch(() => res.writeHead(500).end());
       return;
@@ -546,8 +571,10 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
           ws.guestReported = true;
           auth.guestSeen(ws.name);
         }
-      });
+      }).catch((err) => console.error(`Message '${msg.t}':`, err.message)); // one bad message mustn't stop everyone's game
     });
+    // A broken or oversized message: ws closes the connection ('close' follows).
+    ws.on('error', (err) => console.error('Connection:', err.message));
     ws.on('close', () => ready.then(() => leaveRoom(ws)));
   });
 

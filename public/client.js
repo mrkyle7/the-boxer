@@ -165,10 +165,13 @@
         $('rematch').disabled = false;
         $('rematch-note').textContent = '';
         show('fight');
+        // Keys already down only get sent when they change: say so now.
+        if (['left', 'right', 'up', 'down', 'block'].some((k) => held[k])) send({ t: 'input', ...held });
         history.replaceState(null, '', location.pathname);
         break;
       case 'state':
-        onState(msg.s, msg.e || []);
+        // (One can still be on its way after you've left, even from an adventure.)
+        if ($('fight').classList.contains('active') && msg.s.fighters) onState(msg.s, msg.e || []);
         break;
       case 'rematchRequested':
         $('rematch-note').textContent = msg.waitingFor && msg.waitingFor.length > 1
@@ -1521,7 +1524,7 @@
   // bell (or break.js's own cap).
 
   let pausable = false; // this fight: only you against bots
-  const matchOn = () => $('fight').classList.contains('active') && !!snap && snap.phase !== 'matchEnd';
+  const matchOn = () => $('fight').classList.contains('active') && !!snap && snap.phase !== 'matchEnd' && $('notice').hidden;
   function pauseFight() {
     if (!pausable || !matchOn() || !$('paused').hidden) return;
     for (const k of ['left', 'right', 'up', 'down', 'block']) if (held[k]) setHold(k, false);

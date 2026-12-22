@@ -643,7 +643,8 @@
       }
       game.fighters[i] = fresh;
     });
-    game.inputs = game.fighters.map(createInput);
+    // Keys still held (and where you're aiming) carry over; a move pressed last round doesn't.
+    game.inputs = game.inputs.map((input) => ({ ...input, buffered: null, bufferAge: 0 }));
   }
 
   function setHeld(game, index, held) {
@@ -1451,8 +1452,10 @@
       f.typedAgo++;
       if (f.poison && standing(f) && !spelling(f) && !(f.invincible > 0) && --f.poisonT <= 0) {
         f.poisonT = POISON_EVERY;
-        f.hp = Math.max(0, f.hp - POISON_DAMAGE);
-        game.events.push({ type: 'poison', target: index, damage: POISON_DAMAGE });
+        // Nothing during Edward's secret pause, half for a rook, none for a king (as with burning).
+        const damage = game.paused > 0 ? 0 : Math.round(POISON_DAMAGE * (piece(f).taken ?? 1));
+        f.hp = Math.max(0, f.hp - damage);
+        if (damage) game.events.push({ type: 'poison', target: index, damage });
         if (f.hp <= 0) {
           setState(f, 'ko');
           game.events.push({ type: 'ko', target: index });

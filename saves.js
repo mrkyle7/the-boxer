@@ -72,6 +72,7 @@ function createSaves({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const store = bucket ? bucketBackend(bucket, fetchImpl) : fileBackend(dir);
+  const taking = new Set(); // keys being taken now: a double click only gets one
   return {
     async get(key) { return key ? store.get(key) : null; },
     async put(key, save) {
@@ -80,10 +81,15 @@ function createSaves({
     },
     /** The save, which is then gone: carrying on uses it up. */
     async take(key) {
-      if (!key) return null;
-      const save = await store.get(key);
-      if (save) await store.del(key);
-      return save;
+      if (!key || taking.has(key)) return null;
+      taking.add(key);
+      try {
+        const save = await store.get(key);
+        if (save) await store.del(key);
+        return save;
+      } finally {
+        taking.delete(key);
+      }
     },
   };
 }
