@@ -51,6 +51,7 @@
     texts.length = 0;
     banner = null;
     lastPhase = null;
+    coopArt.reset();
     for (const k of Object.keys(held)) held[k] = false;
     typed.length = 0;
     showKeyboard(false);
@@ -99,6 +100,7 @@
   const nameOf = (i) => (snap && snap.players[i] ? snap.players[i].name : names[i] || 'Boxer');
 
   function onEvent(e) {
+    if (coopArt.event(e)) return;
     switch (e.type) {
       case 'go':
         announce('Go!', null, '#ffd23f', 50);
@@ -244,6 +246,7 @@
         break;
       case 'level':
         cam = 0;
+        coopArt.reset();
         pdisp.length = 0;
         edisp.clear();
         prdisp.clear();
@@ -469,6 +472,7 @@
       ['Fell down a hole', (p) => p.stats.falls],
       ['Cheat codes', (p) => p.stats.codes],
     ];
+    if (snap.stars) $('adv-score').textContent += ` \u00B7 Team challenges ${snap.stars}/${A.LEVELS.length}`;
     const body = $('adv-stat-body');
     body.textContent = '';
     for (const [label, fn] of rows) {
@@ -871,6 +875,12 @@
     ellipse(x + lookX * r * 0.4, y + lookY * r * 0.3, r * 0.5, r * 0.55, '#1a1a1a');
     ellipse(x + lookX * r * 0.4 + r * 0.15, y - r * 0.2, r * 0.15, r * 0.15, '#ffffff');
   }
+
+  // The team challenges, drawn by coop-client.js.
+  const coopArt = window.BoxerCoopArt({
+    ctx, ellipse, roundRect, star: drawStar, announce, floatText, sparks, dust, play,
+    shake: (n) => { shake = Math.max(shake, n); },
+  });
 
   // ---- The level --------------------------------------------------------------
 
@@ -4521,6 +4531,7 @@
     drawGround(clock);
     drawDoorsAndRocks(clock);
     drawTrick(clock);
+    coopArt.draw(s, clock);
     for (const [i, p] of s.players.entries()) if (p.mirage) drawMirage(i, p, clock);
     for (const sn of s.snacks) drawSnack(sn, clock);
 
@@ -4596,6 +4607,7 @@
     }
     ctx.restore();
     drawHud(s, clock);
+    coopArt.hud(s);
   }
   requestAnimationFrame(frame);
 

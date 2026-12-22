@@ -29,6 +29,21 @@ Eight levels, each with its own creatures and a boss in a ring at the end. Beat 
 
 Every level also hides secrets: two to five secret rooms each game, picked at random, with their ways in picked at random too, and who you'll meet inside. Nobody's telling where, and they don't stay put from one game to the next. Go exploring (and don't assume every hole is the end of you). One of the rooms on each level has its golden glove. Each level also has a cheat code of its own, which only works there. It isn't written down here: somebody (or something) in the secret rooms knows it. Every level also has one odd thing of its own, different on each: if something looks out of place, try things on it.
 
+### Team challenges
+
+Every level also has a challenge that takes at least two of you, a different one each time. They're a bonus: nobody has to do one to finish a level, and on your own they just wait there for a friend. Do one and everyone gets 500 points, the team gets an extra life, coins rain down and you earn a star (there are eight). The camera waits at a challenge until you've done it, or until all of you carry on to the right without it.
+
+1. **The shy flower** (Sunny Meadow): one stands on a pad to hold the flower open while the other punches the bell inside. Three rings, then swap places.
+2. **Ghost lanterns** (Spooky Forest): punch a lantern each at the same moment, three times, with less room for error each time.
+3. **Snowball bowling** (Frosty Peaks): push a giant snowball together until it rolls away and bowls over the penguin skittles.
+4. **The lava seesaw** (Volcano): one stands on the low end, the other jumps onto the high end and launches them up to the fire gems.
+5. **Pharaoh says** (Sandy Desert): both do the move the pharaoh shows you: punch, kick, block or jump.
+6. **Beach volley** (Sunny Beach): punch the ball to each other, eight hits without it touching the sand.
+7. **The great taffy pull** (Candy Land): grab an end each and pull until it snaps.
+8. **Rocket countdown** (Moon Base): a console each. Punch yours when it lights up (not before) and count the rocket down to lift-off.
+
+The rules are in `public/coop.js` and the drawing is in `public/coop-client.js`.
+
 ### Saving
 
 Press `Esc` (or the ❚❚ button) for the menu: **Save & quit**, **Quit without saving**, or **Keep playing**. On your own, the game pauses while the menu's open; with friends they play on. A save keeps your place at the **start of the level you're on** (with the score, lives and golden gloves you had then), so carrying on means playing that level again. **Continue** in the lobby picks it up, on your own or with friends. Each player has one save, kept on the server (with your account if you're signed in, otherwise with this browser), and carrying on uses it up, so it can't be replayed for the leaderboard. Saves live in the same bucket as the leaderboard (`SAVES_BUCKET`, or `SCORES_BUCKET`), or in `SAVES_DIR` without one.
