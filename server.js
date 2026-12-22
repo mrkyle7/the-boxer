@@ -149,6 +149,9 @@ function startAdventure(room) {
   const resume = room.resume;
   room.resume = null;
   room.paused = false;
+  // How much of each player's score is in their total already: what was
+  // counted when the save was made (nothing, for saves from before totals).
+  room.counted = [resume ? resume.counted || 0 : 0];
   room.game = Adventure.createGame(names, { level: room.level, resume, seed: Math.floor(Math.random() * 2 ** 31) });
   room.rematch = new Set();
   room.fighters.forEach((p, i) => {
@@ -172,6 +175,24 @@ function startAdventure(room) {
   }, 1000 / Adventure.TICK_RATE);
 }
 
+/**
+ * Adds what players have gained since they were last counted to their totals:
+ * everyone's when the adventure ends, and one player's (`only`, their seat)
+ * when they leave before that.
+ */
+function countPoints(room, only) {
+  const g = room.game;
+  if (!scores || !g) return Promise.resolve();
+  const gains = [];
+  room.fighters.forEach((p, i) => {
+    if (!p || (only !== undefined && i !== only)) return;
+    const { name, stats } = g.players[i];
+    gains.push({ name, account: p.account && p.account.id, points: stats.score - (room.counted[i] || 0) });
+    room.counted[i] = stats.score;
+  });
+  return scores.gain(gains).catch((err) => console.error('Total points:', err.message));
+}
+
 /** An adventure's over: its score goes on the leaderboard, and the team hears where it came. */
 function recordScore(room) {
   const g = room.game;
@@ -188,7 +209,7 @@ function recordScore(room) {
     won: !!g.won,
   }));
   const fighters = room.fighters.slice();
-  scores.add(entries).then(({ ranks, top }) => {
+  countPoints(room).then(() => scores.add(entries)).then(({ ranks, top }) => {
     // Each player hears where they came (their seat is their entry).
     fighters.forEach((p, i) => { if (p) send(p, { t: 'leaderboard', rank: ranks[i] || 0, top, players }); });
   }, (err) => console.error('Leaderboard:', err.message));
@@ -239,7 +260,10 @@ function leaveRoom(ws) {
   ws.room = null;
   room.players = room.players.filter((p) => p !== ws);
   const seat = room.fighters.indexOf(ws);
-  if (seat !== -1) room.fighters[seat] = null;
+  if (seat !== -1) {
+    if (adventure(room)) countPoints(room, seat);
+    room.fighters[seat] = null;
+  }
   room.rematch.delete(ws);
   const others = room.players;
 
@@ -372,6 +396,9 @@ const handlers = {
     if (!room || !adventure(room) || !fighting(room)) return;
     const key = playerKey(ws.account, ws.guest);
     const save = Adventure.progress(room.game, room.fighters.indexOf(ws));
+    // Leaving adds all they've gained to their total, so when they carry on,
+    // the score they start with isn't added again.
+    save.counted = save.mine;
     leaveRoom(ws);
     if (!key) return send(ws, { t: 'saved', ok: false });
     saves.put(key, save).then(
@@ -468,9 +495,10 @@ async function serveMe(auth, req, res) {
 /** The leaderboard, for anyone to see. */
 async function serveLeaderboard(req, res) {
   // One board for each size of team: ?players=1 (on your own, the default) to 4.
-  const n = Math.floor(Number(new URL(req.url, 'http://x').searchParams.get('players'))) || 1;
-  const players = Math.max(1, Math.min(MAX_PLAYERS, n));
-  const top = await scores.top(20, players);
+  // ?players=total: everyone's points from all their games, added up.
+  const asked = new URL(req.url, 'http://x').searchParams.get('players');
+  const players = asked === 'total' ? 'total' : Math.max(1, Math.min(MAX_PLAYERS, Math.floor(Number(asked)) || 1));
+  const top = players === 'total' ? await scores.topTotals(20) : await scores.top(20, players);
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ players, scores: top }));
 }

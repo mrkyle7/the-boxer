@@ -21,6 +21,13 @@
 //   await scores.top(10, players)             // [{ name, score, players, with, ... }]
 //   await scores.add([{ name: 'Ann', score, players: 2, with: ['Bob'] }, ...])
 //                                             // -> { ranks, top } (rank 0 = didn't make it)
+//
+// Beside the boards, every player's total: all the points they've ever gained,
+// however each game ended. It's kept the same way, in a file of its own
+// ("adventure-leaderboard-totals.json").
+//
+//   await scores.topTotals(10)                // [{ name, score }]
+//   await scores.gain([{ name: 'Ann', account: 'id or nothing', points: 300 }])
 
 const fs = require('fs');
 const os = require('os');
@@ -74,53 +81,84 @@ function insert(list, entries) {
   return { list: next, ranks };
 }
 
+/** The name everyone who doesn't type one gets: not one player, so it has no total. */
+const NO_NAME = 'boxer';
+
+/** Whose total it is: a signed-in player's account, or a guest's name (null: neither). */
+function totalKey({ account, name }) {
+  if (account) return `acct:${account}`;
+  const key = String(name || '').trim().toLowerCase();
+  return key && key !== NO_NAME ? `name:${key}` : null;
+}
+
+/**
+ * Adds points to the totals, { key: { name, score } }. An account's first
+ * points take over the total under its name, from before they signed in.
+ */
+function addPoints(totals, gains) {
+  const next = { ...totals };
+  for (const g of gains) {
+    const key = totalKey(g);
+    const points = Math.floor(Number(g.points) || 0);
+    if (!key || points <= 0) continue;
+    const guest = totalKey({ name: g.name });
+    let had = next[key];
+    if (!had && guest && next[guest]) {
+      had = next[guest];
+      delete next[guest];
+    }
+    next[key] = { name: String(g.name || 'Boxer').slice(0, 16), score: (had ? had.score : 0) + points };
+  }
+  return next;
+}
+
+/** Where totals start: the games still on the boards from before totals were kept. */
+const totalsFrom = (list) => addPoints({}, list.filter((e) => !teamScore(e)).map((e) => ({ name: e.name, points: e.score })));
+
+// A store keeps one JSON value. `read()` gives it (null: nothing saved yet);
+// `update(change)` saves what `change(value)` makes of it, and returns that.
+
 function fileStore(file) {
-  let list = [];
-  try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (Array.isArray(data)) list = sortScores(data);
-  } catch { /* no board yet */ }
+  let value = null;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* nothing yet */ }
   let saving = Promise.resolve();
   return {
-    async read() { return list; },
-    async add(entries) {
-      const out = insert(list, entries);
-      list = out.list;
+    async read() { return value; },
+    async update(change) {
+      value = change(value);
       // One write at a time, to a temporary file and then into place.
       saving = saving.then(async () => {
         await fs.promises.mkdir(path.dirname(file), { recursive: true });
         const tmp = `${file}.${process.pid}.tmp`;
-        await fs.promises.writeFile(tmp, JSON.stringify(list));
+        await fs.promises.writeFile(tmp, JSON.stringify(value));
         await fs.promises.rename(tmp, file);
       }).catch((err) => console.error('Could not save the leaderboard:', err.message));
       await saving;
-      return out.ranks;
+      return value;
     },
   };
 }
 
-function bucketStore(bucket, object, fetchImpl) {
-  const gcs = createGcs(bucket, fetchImpl);
-  let cache = null; // { list, at }
+function bucketStore(gcs, object) {
+  let cache = null; // { value, at }
 
   async function load() {
     const got = await gcs.get(object);
-    if (!got) return { list: [], generation: 0 };
-    return { list: Array.isArray(got.data) ? sortScores(got.data) : [], generation: got.generation };
+    return got ? { value: got.data, generation: got.generation } : { value: null, generation: 0 };
   }
 
   return {
     async read() {
-      if (!cache || Date.now() - cache.at > CACHE_MS) cache = { list: (await load()).list, at: Date.now() };
-      return cache.list;
+      if (!cache || Date.now() - cache.at > CACHE_MS) cache = { value: (await load()).value, at: Date.now() };
+      return cache.value;
     },
-    async add(entries) {
+    async update(change) {
       for (let attempt = 0; attempt < 5; attempt++) {
         const now = await load();
-        const out = insert(now.list, entries);
-        if (await gcs.put(object, out.list, now.generation)) {
-          cache = { list: out.list, at: Date.now() };
-          return out.ranks;
+        const value = change(now.value);
+        if (await gcs.put(object, value, now.generation)) {
+          cache = { value, at: Date.now() };
+          return value;
         }
         // Someone else saved first: read theirs and try again.
       }
@@ -129,18 +167,24 @@ function bucketStore(bucket, object, fetchImpl) {
   };
 }
 
+const asList = (value) => (Array.isArray(value) ? sortScores(value) : []);
+/** The totals live beside the board: "board.json" has "board-totals.json". */
+const totalsName = (name) => `${name.replace(/\.json$/, '')}-totals.json`;
+
 function createScores({
   bucket = process.env.SCORES_BUCKET,
   object = process.env.SCORES_OBJECT || 'adventure-leaderboard.json',
   file = process.env.SCORES_FILE || path.join(os.tmpdir(), 'the-boxer-leaderboard.json'),
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const store = bucket ? bucketStore(bucket, object, fetchImpl) : fileStore(file);
+  const gcs = bucket ? createGcs(bucket, fetchImpl) : null;
+  const store = gcs ? bucketStore(gcs, object) : fileStore(file);
+  const totals = gcs ? bucketStore(gcs, totalsName(object)) : fileStore(totalsName(file));
   return {
     where: bucket ? `gs://${bucket}/${object}` : file,
     /** The best n on the board for games of `players` players (1: on your own). */
     async top(n = 10, players = 1) {
-      return (await store.read()).filter((e) => !teamScore(e) && boardOf(e) === players).slice(0, n);
+      return asList(await store.read()).filter((e) => !teamScore(e) && boardOf(e) === players).slice(0, n);
     },
     /**
      * Saves a game's scores: one entry per player (all on the same board).
@@ -150,9 +194,32 @@ function createScores({
       const entries = (Array.isArray(raw) ? raw : [raw]).map(cleanEntry);
       const board = entries.length ? boardOf(entries[0]) : 1;
       const scoring = entries.filter((e) => e.score > 0);
-      const saved = scoring.length ? await store.add(scoring) : [];
+      let saved = [];
+      if (scoring.length) {
+        await store.update((value) => {
+          const out = insert(asList(value), scoring);
+          saved = out.ranks;
+          return out.list;
+        });
+      }
       const ranks = entries.map((e) => { const k = scoring.indexOf(e); return k >= 0 ? saved[k] : 0; });
       return { ranks, top: await this.top(n, board) };
+    },
+    /** The n players with the most points from all their games: [{ name, score }]. */
+    async topTotals(n = 10) {
+      const all = (await totals.read()) || totalsFrom(asList(await store.read()));
+      return Object.values(all).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, n);
+    },
+    /**
+     * Adds what players just gained to their totals: [{ name, account, points }]
+     * (`account`: their account's id, if they're signed in). Call it before
+     * `add` for the same game: the very first totals are made from the boards,
+     * and would count that game twice.
+     */
+    async gain(gains) {
+      if (!gains.some((g) => totalKey(g) && g.points > 0)) return;
+      const before = (await totals.read()) ? null : asList(await store.read());
+      await totals.update((value) => addPoints(value || totalsFrom(before || []), gains));
     },
   };
 }

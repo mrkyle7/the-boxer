@@ -27,7 +27,7 @@ Eight levels, each with its own creatures and a boss in a ring at the end. Beat 
 7. **Candy Land.** Gummy bears crouch and take huge leaps at you, cupcakes lob sprinkles, candyfloss clouds drift over dropping gumdrops, and peppermints roll. The boss is **the Gingerbread Giant**, who stomps, throws gumballs, leaps across the ring and makes it rain sweets.
 8. **Moon Base.** Low gravity: everyone jumps much higher (the creatures too). Aliens vanish and pop up right beside you to zap you, UFOs float over dropping laser blasts, robots rear up and charge, and moonbugs burrow like the sandworms. The boss is **Mecha Max**, the champion from outer space: charges, moon rocks, leaps and meteor showers, and once he's angry, rolling balls of plasma.
 
-Every level also hides secrets: two to five secret rooms each game, picked at random, with their ways in picked at random too, and who you'll meet inside. Nobody's telling where, and they don't stay put from one game to the next. Go exploring (and don't assume every hole is the end of you). One of the rooms on each level has its golden glove.
+Every level also hides secrets: two to five secret rooms each game, picked at random, with their ways in picked at random too, and who you'll meet inside. Nobody's telling where, and they don't stay put from one game to the next. Go exploring (and don't assume every hole is the end of you). One of the rooms on each level has its golden glove. Each level also has a cheat code of its own, which only works there. It isn't written down here: somebody (or something) in the secret rooms knows it. Every level also has one odd thing of its own, different on each: if something looks out of place, try things on it.
 
 ### Team challenges
 
@@ -51,6 +51,8 @@ Press `Esc` (or the ❚❚ button) for the menu: **Save & quit**, **Quit without
 ### Leaderboard
 
 When an adventure ends, win or lose, every player's own score goes on the **adventure leaderboard**: the coins they picked up and the creatures they knocked out. There's a board for each number of players (solo, 2, 3 and 4), so you're ranked against people who played in a game that size; an entry says who you played with. Anyone can look at the boards from the lobby ("Adventure leaderboard"); `GET /api/leaderboard?players=N` gives a board's top 20.
+
+**Total points** (`?players=total`) ranks players by every point they've gained in all their adventures, solo or together. Points count however a game ends, including quitting or losing the connection, and carrying on from a save doesn't count the saved score twice. A signed-in player's total goes with their account; a guest's goes with the name they type (so guests who type the same name share one, and players who leave it blank don't get one). The first time an account scores, it takes over the total under its name. Totals began from the games still on the boards when they were added. They're kept beside the board, in `adventure-leaderboard-totals.json` (the board's name with `-totals`).
 
 The board lives in a Google Cloud Storage bucket when the server has `SCORES_BUCKET` set (and `SCORES_OBJECT`, default `adventure-leaderboard.json`), so every server shares it and it survives deploys; the server's service account needs to read and write objects in it. Without a bucket it's a file on the server's disk (`SCORES_FILE`, default in the temp folder): fine for running it yourself, but on Cloud Run it starts again whenever the server does.
 
