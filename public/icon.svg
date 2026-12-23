@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- The Boxer: a red glove. Also the favicon. -->
+  <!-- The Boxer: a red glove under the Cheetah Moon. Also the favicon. -->
   <rect width="64" height="64" fill="#11161f"/>
+  <g class="cheetah-moon">
+    <circle cx="51" cy="13" r="9.5" fill="#f3d36b"/>
+    <circle cx="47.8" cy="9.3" r="1.6" fill="#8a6410"/>
+    <circle cx="53.1" cy="7.9" r="1.2" fill="#8a6410"/>
+    <circle cx="45.2" cy="14.4" r="1.3" fill="#8a6410"/>
+    <circle cx="50.5" cy="13.9" r="1.5" fill="#8a6410"/>
+    <circle cx="48" cy="18.8" r="1.2" fill="#8a6410"/>
+  </g>
   <path d="M18 24c0-7 6-12 14-12h6c8 0 12 6 12 13v10c0 9-7 16-16 16h-4c-7 0-12-5-12-12z" fill="#e03a3e"/>
   <path d="M26 20c3-2 8-3 12-1" fill="none" stroke="#ff8a8d" stroke-width="2.5" stroke-linecap="round"/>
   <rect x="16" y="44" width="26" height="10" rx="3" fill="#f2f2f2"/>
