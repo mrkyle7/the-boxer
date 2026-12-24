@@ -123,6 +123,12 @@
     });
     return best;
   }
+  /** Rivals: who's in front (a list: it can be a draw). */
+  function leaders(s) {
+    const ps = s.players.map((p, i) => ({ i, left: p.left, score: p.stats.score })).filter((p) => !p.left);
+    const best = Math.max(...ps.map((p) => p.score));
+    return ps.filter((p) => p.score === best).map((p) => p.i);
+  }
   const nameOf = (i) => (snap && snap.players[i] ? snap.players[i].name : names[i] || 'Boxer');
 
   function onEvent(e) {
@@ -187,6 +193,15 @@
         break;
       case 'out':
         if (snap && snap.players.length > 1) announce(`${nameOf(e.i)} is out`, 'No lives left', '#ff8a8a', 80);
+        break;
+      case 'rivalHit':
+        // ('hurt' or 'block' has already shown the blow itself.)
+        if (e.points) floatText(e.x, e.y - 62, `+${e.points}`, art().PALETTE[e.i].name, 24);
+        if (e.i === me && e.damage >= 15) hitStop(60);
+        break;
+      case 'rivalDown':
+        announce('Knockout!', `${nameOf(e.i)} floored ${nameOf(e.j)}: +${e.points}`, art().PALETTE[e.i].name, 80);
+        play('tinkle');
         break;
       case 'respawn':
         play('poof');
@@ -282,7 +297,9 @@
         play('fanfare');
         break;
       case 'cleared':
-        announce('Level complete!', `${A.BOSSES[A.LEVELS[e.level].boss].name} is down for the count`, '#ffd23f', 200);
+        announce('Level complete!', snap.versus
+          ? `${art().listNames(leaders(snap).map(nameOf))} in the lead`
+          : `${A.BOSSES[A.LEVELS[e.level].boss].name} is down for the count`, '#ffd23f', 200);
         play('fanfare');
         break;
       case 'level':
@@ -486,6 +503,10 @@
   function showResult(won) {
     if (!snap) return;
     $('adv-result-title').textContent = won ? 'Champions!' : 'Game over';
+    if (snap.versus) {
+      const top = leaders(snap);
+      $('adv-result-title').textContent = top.length !== 1 ? 'It’s a draw!' : top[0] === me ? 'You win!' : `${nameOf(top[0])} wins!`;
+    }
     // On your own, your score; together, each player's is in the table below.
     const team = snap.players.length > 1;
     const yours = team ? '' : ` \u00B7 Score ${(snap.players[0].stats.score || 0).toLocaleString()}`;
@@ -508,6 +529,7 @@
     });
     const rows = [
       ...(ps.length > 1 ? [['Score', (p) => (p.stats.score || 0).toLocaleString()]] : []),
+      ...(snap.versus ? [['Rivals knocked out', (p) => p.stats.rivalKos]] : []),
       ['Creatures knocked out', (p) => p.stats.kos],
       ['Coins', (p) => p.stats.coins],
       ['Damage dealt', (p) => p.stats.damage],
@@ -631,7 +653,9 @@
 
   function openMenu() {
     if (!isActive() || !snap || !$('adv-result').hidden || !$('adv-notice').hidden) return;
-    $('adv-menu-note').textContent = solo()
+    $('adv-menu-save').hidden = !!snap.versus; // Rivals can't be saved
+    if (snap.versus) $('adv-menu-note').textContent = solo() ? 'Paused.' : 'The others keep playing.';
+    else $('adv-menu-note').textContent = solo()
       ? 'Paused. Saving keeps your place at the start of this level.'
       : 'The others keep playing. Saving keeps your place at the start of this level.';
     $('adv-menu').hidden = false;
@@ -4927,9 +4951,19 @@
     s.players.forEach((p, i) => {
       const x = 12 + i * 176;
       const y = 12;
-      FX.panel(ctx, x, y, 166, 46, pal[i].glove);
+      FX.panel(ctx, x, y, 166, s.versus ? 64 : 46, pal[i].glove);
       ctx.font = '15px Barlow, system-ui, sans-serif';
       ctx.textAlign = 'left';
+      if (s.versus) {
+        // Rivals: everyone's own score and lives, so you can see who to catch.
+        ctx.fillStyle = '#ffd23f';
+        ctx.fillText(p.stats.score.toLocaleString(), x + 14, y + 56);
+        if (!p.out) {
+          hudGlove(x + 124, y + 51, 0.6);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(`x${p.lives}`, x + 136, y + 56);
+        }
+      }
       ctx.fillStyle = pal[i].name;
       ctx.fillText(p.name + (i === me && s.players.length > 1 ? ' (you)' : ''), x + 12, y + 18);
       if (p.out) {
@@ -4947,17 +4981,18 @@
       if (p.state === 'ko') {
         ctx.fillStyle = '#ffffff';
         ctx.font = '13px Barlow, system-ui, sans-serif';
-        ctx.fillText(s.lives > 0 ? 'Back in a moment…' : 'Down', x + 14, y + 37);
+        ctx.fillText((s.versus ? p.lives : s.lives) > 0 ? 'Back in a moment…' : 'Down', x + 14, y + 37);
       }
     });
 
-    // Score and the team's lives.
+    // Score and the team's lives (Rivals: your own).
+    const mine = s.versus ? s.players[me] : null;
     ctx.textAlign = 'right';
     ctx.font = '26px Bangers, Anton, Impact, sans-serif';
-    const score = `Score ${String(s.score).padStart(6, '0')}`;
+    const score = `Score ${String(mine ? mine.stats.score : s.score).padStart(6, '0')}`;
     FX.label(ctx, score, W - 16, 38, FX.INK, 6);
     FX.label(ctx, score, W - 16, 36, '#ffd23f', 6);
-    const lives = s.lives;
+    const lives = mine ? mine.lives : s.lives;
     const shown = Math.min(lives, 6);
     for (let k = 0; k < shown; k++) hudGlove(W - 26 - k * 26, 56, 0.9);
     if (lives > 6) {
@@ -4970,17 +5005,18 @@
       ctx.fillText('Last life!', W - 16, 62);
     }
 
+    const low = s.versus ? 18 : 0; // the player cards are taller
     // How far to the boss (or, in a secret room, where you are).
     if (roomNow()) {
       ctx.font = '22px Bangers, Anton, Impact, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd23f';
-      ctx.fillText('SECRET ROOM', s.players.length > 2 ? 160 : W / 2, s.players.length > 2 ? 86 : 32);
+      ctx.fillText('SECRET ROOM', s.players.length > 2 ? 160 : W / 2, s.players.length > 2 ? 86 + low : 32);
     } else if (!s.boss) {
       const k = clamp01(s.camX / lvl().arenaX);
       // Top middle, or under the player cards when there are three or four.
       const bx = s.players.length > 2 ? 12 : W / 2 - (s.players.length > 1 ? 132 : 150);
-      const by = s.players.length > 2 ? 72 : 18;
+      const by = s.players.length > 2 ? 72 + low : 18;
       FX.bar(ctx, bx, by, 300, 8, { frac: k, color: '#ffd23f' });
       hudGlove(bx + 300 * k, by + 4, 0.7);
       ctx.font = '13px Barlow, system-ui, sans-serif';

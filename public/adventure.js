@@ -19,6 +19,11 @@
 // later. When the last one is gone, it's game over. Beat a boss and it's on
 // to the next level, everyone back in with full health.
 //
+// Rivals (createGame's `versus`) is the same adventure for two to four, only
+// you can hit each other too, for damage and points, and whoever has the most
+// points at the end wins. Everyone has lives of their own, and there are no
+// team challenges. See "Rivals" below.
+//
 // The cheat codes from the ring work here too, turned on the creatures (see
 // cheat() below): type the word while you play.
 
@@ -49,6 +54,11 @@
   const INVULN_TICKS = 70;
   const KO_TICKS = 100;
   const RESPAWN_INVULN = 120;
+  // Rivals: hitting each other.
+  const RIVAL_SCORE = 10; // for each point of damage you do to a rival
+  const RIVAL_KO_SCORE = 500; // and for knocking one out
+  const RIVAL_FALL_TICKS = 2 * TICK_RATE; // knocked down a hole this soon after your hit: that's yours too
+  const RIVAL_CLOUD_DAMAGE = 9;
   const BLOCK_SHARE = 0.2; // what still gets through a guard
   const STOMP_DAMAGE = 14;
   const STOMP_BOUNCE = -10;
@@ -1028,7 +1038,9 @@
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
       typed: '', typing: '', superUsed: false, invincible: 0,
-      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0 }, // score: their own share of the team's
+      lives: 0, hitBy: -1, hitAt: 0, // Rivals: their own lives, and who hit them last
+      // score: their own share of the team's; rivalScore: how much of it came from hitting rivals
+      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0, rivalKos: 0, rivalScore: 0 },
       ...noPowers(),
     };
   }
@@ -1048,6 +1060,7 @@
     const n = names.length;
     const g = {
       mode: 'adventure',
+      versus: !!opts.versus && n > 1, // Rivals: you can hit each other
       level: 0,
       L: LEVELS[0],
       phase: 'ready',
@@ -1066,6 +1079,7 @@
       won: false,
       events: [],
     };
+    if (g.versus) for (const p of g.players) p.lives = LIVES_EACH;
     // Carrying on from a save: where it got to at the start of that level.
     if (opts.resume) {
       const r = opts.resume;
@@ -1124,7 +1138,7 @@
     g.inRoom = null;
     g.stash = null;
     g.foundHere = [];
-    g.coop = Coop.create(level);
+    g.coop = g.versus ? null : Coop.create(level); // rivals don't do team challenges
     // This time: how many secret rooms, which ways in, who lives in each,
     // and which has the golden glove.
     const L = g.L;
@@ -1149,7 +1163,7 @@
     live.forEach((p, k) => {
       Object.assign(p, noPowers(), {
         x: 120 + k * 60 - (live.length - 1) * 20, y: GROUND_Y, vx: 0, vy: 0, onGround: true,
-        facing: 1, hp: MAX_HP, out: false, fell: false, invuln: 0, typed: '', typing: '',
+        facing: 1, hp: MAX_HP, out: false, fell: false, invuln: 0, hitBy: -1, typed: '', typing: '',
       });
       setState(p, 'idle');
     });
@@ -1504,6 +1518,9 @@
     p.car = 0;
     p.dash = 0;
     forgetTyping(p);
+    // Knocked down a hole by a rival: that's a knockout for them.
+    if (p.fell && p.hitBy >= 0 && g.tick - p.hitAt < RIVAL_FALL_TICKS) rivalDown(g, p.hitBy, i);
+    p.hitBy = -1;
     g.events.push({ type: 'ko', i, x: p.x, y: p.y, fell: p.fell });
   }
 
@@ -1516,13 +1533,13 @@
   }
 
   function respawn(g, p, i) {
-    if (g.lives <= 0) {
+    if ((g.versus ? p.lives : g.lives) <= 0) {
       p.out = true;
       g.events.push({ type: 'out', i });
       checkLost(g);
       return;
     }
-    g.lives--;
+    if (g.versus) p.lives--; else g.lives--;
     // Back in near where they were, or with whoever is still going.
     Object.assign(p, noPowers(), {
       x: respawnX(g, p), y: -40, vx: 0, vy: 0, onGround: false, hp: MAX_HP, fell: false,
@@ -1736,6 +1753,7 @@
       p.surfHits.push(e.id);
       hurtEnemy(g, e, SURF_DAMAGE, p.facing, 16, i, true);
     }
+    hitRivals(g, i, p.x - 70, p.y - 80, p.x + 70, p.y + SURF_H + 10, SURF_DAMAGE, p.facing, 16);
     // At the edge of the screen it turns back; it never drops you in a hole.
     if (p.x <= g.camX + PLAYER_HW + 6) p.facing = 1;
     if (p.x >= g.camX + VIEW_W - PLAYER_HW - 6) p.facing = -1;
@@ -1760,6 +1778,7 @@
         hurtEnemy(g, e, AVALANCHE_DAMAGE, Math.sign(pr.vx), 6, pr.owner, true);
         if (!e.dead) { e.frozen = FREEZE_TICKS / 2; e.vx = 0; }
       }
+      hitRivals(g, pr.owner, pr.x - 60, pr.y - 170, pr.x + 60, pr.y + 20, AVALANCHE_DAMAGE, Math.sign(pr.vx), 6, pr.hit);
       pr.gone = pr.vx > 0 ? pr.x > g.camX + VIEW_W + 90 : pr.x < g.camX - 90;
     } else if (pr.type === 'eruption') {
       const e = live.find((q) => q.id === pr.target);
@@ -1771,6 +1790,7 @@
           hurtEnemy(g, q, ERUPT_DAMAGE, 0, 0, pr.owner, true);
           if (!q.dead) { q.burning = BURN_TICKS; q.burnBy = pr.owner; }
         }
+        hitRivals(g, pr.owner, pr.x - 40, -100, pr.x + 40, pr.y + 20, ERUPT_DAMAGE, 0, 6, pr.hit);
         g.events.push({ type: 'erupt', x: pr.x, y: pr.y });
       }
       pr.gone = pr.t > ERUPT_WARN + 35;
@@ -1792,6 +1812,7 @@
         pr.layer = (pr.layer || 0) + 1; // a new colour underneath
         hurtEnemy(g, e, GOB_DAMAGE, Math.sign(pr.vx), 8, pr.owner, true, isBoss(e));
       }
+      hitRivals(g, pr.owner, pr.x - GOB_R, pr.y - GOB_R, pr.x + GOB_R, pr.y + GOB_R, GOB_DAMAGE, Math.sign(pr.vx), 8);
       pr.gone = pr.t > GOB_TICKS;
     } else if (pr.type === 'blackhole') {
       const pull = (d) => Math.max(-7, Math.min(7, d * 0.08));
@@ -2258,6 +2279,7 @@
         for (const q of g.enemies) {
           if (!q.dead && Math.abs(q.x - p.x) < sizeOf(q).hw + 90 && Math.abs(q.y - p.y) < 120) hurtEnemy(g, q, RUGBY_DAMAGE, p.facing, 16, i, true);
         }
+        hitRivals(g, i, p.x - 90, p.y - 120, p.x + 90, p.y + 20, RUGBY_DAMAGE, p.facing, 16);
         g.events.push({ type: 'smash', i, x: p.x + p.facing * 40, y: p.y - 60, kind: 'rugby' });
         setState(p, 'idle');
       } else {
@@ -2282,6 +2304,7 @@
         g.events.push({ type: 'honk', i });
       }
     }
+    if (hitRivals(g, i, p.x - 50, p.y - 60, p.x + 50, p.y, CAR_DAMAGE, p.facing, 14, p.carHits)) g.events.push({ type: 'honk', i });
     if (p.car === 0 || p.x >= g.camX + VIEW_W - PLAYER_HW - 6 || p.x <= g.camX + PLAYER_HW + 6) {
       p.car = 0;
       p.vx = 0;
@@ -3028,6 +3051,10 @@
       e.asleep = 0;
     }
     if (p) p.stats.damage += damage;
+    if (boss && p && g.versus) {
+      e.by = e.by || g.players.map(() => 0);
+      e.by[byIndex] += damage;
+    }
     const s = sizeOf(e);
     g.events.push({ type: 'hit', x: e.x, y: e.y - s.h / 2, damage, big: damage >= 15, quiet });
     if (!boss && !quiet && !e.frozen && !e.cuddled) {
@@ -3056,7 +3083,13 @@
       e.state = 'dead';
       e.t = 0;
       g.score += CREATURES[e.type].score;
-      if (p) { p.stats.kos++; p.stats.score += CREATURES[e.type].score; }
+      if (p) p.stats.kos++;
+      if (e.by) {
+        // Rivals share a boss's points by how much of the damage each did,
+        // so nobody can wait about and nick them all with the last punch.
+        const all = e.by.reduce((a, b) => a + b, 0);
+        g.players.forEach((q, k) => { q.stats.score += Math.round((CREATURES[e.type].score * e.by[k]) / all); });
+      } else if (p) p.stats.score += CREATURES[e.type].score;
       g.events.push({ type: 'down', x: e.x, y: e.y, kind: e.type, score: CREATURES[e.type].score });
       if (boss) bossDown(g, e);
       else {
@@ -3085,27 +3118,23 @@
     g.phaseT = 0;
   }
 
-  /** A player's blow landing on a creature, with whatever they've turned into. */
-  function playerHits(g, p, i, e, box) {
-    let damage = box.damage;
-    const m = box.move;
-    if (p.moustache && p.move === 'punch') {
-      const r = rand(g);
-      if (r < MOUSTACHE_KO) {
-        damage = isBoss(e) ? damage + 40 : 999;
-        g.events.push({ type: 'moustache', i, x: e.x, y: e.y - 40 });
-      } else if (r < MOUSTACHE_KO + MOUSTACHE_NAP) {
-        p.nap = NAP_TICKS;
-        g.events.push({ type: 'nap', i });
-      }
+  /** Simon's moustache: what a punch does with it on (e: whoever it's landing on). */
+  function moustachePunch(g, p, i, e, damage, tough) {
+    if (!p.moustache || p.move !== 'punch') return damage;
+    const r = rand(g);
+    if (r < MOUSTACHE_KO) {
+      g.events.push({ type: 'moustache', i, x: e.x, y: e.y - 40 });
+      return tough ? damage + 40 : 999;
     }
-    const before = e.hp;
-    // The knight leaps a shell; fire goes straight through one.
-    const unstoppable = p.piece === 'knight' || m.burn;
-    hurtEnemy(g, e, damage, p.facing, m.knock * (p.giant > 0 ? 1.4 : 1), i, unstoppable);
-    const dealt = Math.max(0, before - Math.max(0, e.hp));
-    if (!dealt) return;
-    if (m.burn) { e.burning = BURN_TICKS; e.burnBy = i; }
+    if (r < MOUSTACHE_KO + MOUSTACHE_NAP) {
+      p.nap = NAP_TICKS;
+      g.events.push({ type: 'nap', i });
+    }
+    return damage;
+  }
+
+  /** What landing a blow does for you, with whatever you've turned into. */
+  function landed(g, p, i, dealt) {
     if (p.vampire > 0) p.hp = Math.min(MAX_HP, p.hp + dealt);
     if (p.piece === 'bishop') p.hp = Math.min(MAX_HP, p.hp + BISHOP_HEAL);
     if (p.piece === 'pawn' && ++p.pawnHits >= PAWN_PROMOTES) {
@@ -3114,10 +3143,115 @@
     }
   }
 
+  /** A player's blow landing on a creature, with whatever they've turned into. */
+  function playerHits(g, p, i, e, box) {
+    const m = box.move;
+    const damage = moustachePunch(g, p, i, e, box.damage, isBoss(e));
+    const before = e.hp;
+    // The knight leaps a shell; fire goes straight through one.
+    const unstoppable = p.piece === 'knight' || m.burn;
+    hurtEnemy(g, e, damage, p.facing, m.knock * (p.giant > 0 ? 1.4 : 1), i, unstoppable);
+    const dealt = Math.max(0, before - Math.max(0, e.hp));
+    if (!dealt) return;
+    if (m.burn) { e.burning = BURN_TICKS; e.burnBy = i; }
+    landed(g, p, i, dealt);
+  }
+
+  // ---- Rivals: hitting each other -------------------------------------------
+  //
+  // It goes through hurtPlayer, like a creature's hit does: a guard facing it
+  // takes most of it, and for a moment afterwards nothing else can hurt them,
+  // so nobody gets stuck in a corner being punched. Codes that hit things
+  // (the moves, the car, the fist, the pies...) hit rivals too; ones that
+  // change a creature (freezing, shrinking, sending to sleep) don't.
+
+  function rivalScore(p, points) {
+    p.stats.score += points;
+    p.stats.rivalScore += points;
+  }
+
+  /** Player i has knocked out player j. */
+  function rivalDown(g, i, j) {
+    const p = g.players[i];
+    p.stats.rivalKos++;
+    g.score += RIVAL_KO_SCORE;
+    rivalScore(p, RIVAL_KO_SCORE);
+    g.events.push({ type: 'rivalDown', i, j, points: RIVAL_KO_SCORE });
+  }
+
+  /** Player i's hit landing on player j. Says how much damage it did. */
+  function hitRival(g, i, j, damage, dir, knock, unblockable = false, spikes = false) {
+    if (!g.versus || i === j) return 0;
+    const p = g.players[i];
+    const q = g.players[j];
+    const before = q.hp;
+    // Daniel's spikes: whoever hits them gets most of it back.
+    const spiky = q.spiky > 0 && !spikes && q.invuln === 0;
+    if (!hurtPlayer(g, q, j, spiky ? Math.ceil(damage * SPIKY_KEEP) : damage, dir, knock, unblockable)) return 0;
+    const dealt = before - Math.max(0, q.hp);
+    const points = dealt * RIVAL_SCORE;
+    p.stats.damage += dealt;
+    g.score += points;
+    rivalScore(p, points);
+    g.events.push({ type: 'rivalHit', i, j, x: q.x, y: q.y - 70, points, damage: dealt });
+    if (q.state === 'ko') rivalDown(g, i, j);
+    else { q.hitBy = i; q.hitAt = g.tick; }
+    if (spiky) hitRival(g, j, i, Math.ceil(damage * (1 - SPIKY_KEEP)), -dir, 8, true, true);
+    return dealt;
+  }
+
+  /**
+   * Hits every rival of player i in this box, guard or no guard: for the
+   * codes. `seen` remembers who's had it, for things that only hit once.
+   */
+  function hitRivals(g, i, x0, y0, x1, y1, damage, dir, knock, seen = null) {
+    if (!g.versus) return false;
+    let any = false;
+    g.players.forEach((q, j) => {
+      if (j === i || down(q) || (seen && seen.includes(`p${j}`))) return;
+      if (!overlap(x0, y0, x1, y1, q.x - PLAYER_HW, q.y - PLAYER_H, q.x + PLAYER_HW, q.y)) return;
+      if (!hitRival(g, i, j, damage, dir, knock, true)) return;
+      if (seen) seen.push(`p${j}`);
+      any = true;
+    });
+    return any;
+  }
+
+  /** Player i's punch or kick, or landing on a head. */
+  function fightRivals(g, p, i, box) {
+    g.players.forEach((q, j) => {
+      if (j === i || down(q)) return;
+      const x0 = q.x - PLAYER_HW;
+      const x1 = q.x + PLAYER_HW;
+      const y0 = q.y - PLAYER_H;
+      if (box && !p.hits.includes(`p${j}`) && overlap(box.x0, box.y0, box.x1, box.y1, x0, y0, x1, q.y)) {
+        p.hits.push(`p${j}`);
+        if (q.invuln === 0 && !shielded(q)) {
+          const m = box.move;
+          const damage = moustachePunch(g, p, i, q, box.damage, true);
+          const dir = m.around ? (q.x < p.x ? -1 : 1) : p.facing;
+          const dealt = hitRival(g, i, j, damage, dir, m.knock * (p.giant > 0 ? 1.4 : 1), !!m.burn);
+          if (dealt && !down(p)) landed(g, p, i, dealt);
+        }
+        return;
+      }
+      if (down(p) || p.car > 0 || p.surf > 0 || flying(p) || p.onGround || p.vy <= 0 || q.invuln > 0) return;
+      if (p.prevY === undefined || p.prevY > y0 + 14 || !overlap(p.x - PLAYER_HW, p.y - 20, p.x + PLAYER_HW, p.y, x0, y0, x1, q.y)) return;
+      if (!hitRival(g, i, j, STOMP_DAMAGE, p.x < q.x ? 1 : -1, 4, true) || p.state === 'hitstun' || down(p)) return;
+      p.vy = p.held.jump ? JUMP_V * 0.9 : STOMP_BOUNCE;
+      p.y = y0;
+      g.events.push({ type: 'stomp', i, x: q.x, y: y0 });
+    });
+  }
+
   function interact(g) {
+    // Everyone's blows are worked out before any land, so when two rivals hit
+    // each other at the same moment both count, whoever's first in the list.
+    const boxes = g.players.map((p) => (down(p) ? null : attackBox(p)));
+    if (g.versus) g.players.forEach((p, i) => { if (boxes[i] || !down(p)) fightRivals(g, p, i, boxes[i]); });
     g.players.forEach((p, i) => {
       if (down(p)) return;
-      const box = attackBox(p);
+      const box = boxes[i];
       p.box = box; // for the team challenge
       const px0 = p.x - PLAYER_HW;
       const px1 = p.x + PLAYER_HW;
@@ -3253,9 +3387,9 @@
         g.events.push({ type: 'goldenAll' });
       }
     } else if (pk.type === 'life') {
-      g.lives++;
+      if (g.versus) p.lives++; else g.lives++;
       // Anyone already out comes straight back in with it.
-      const q = g.players.find((o) => o.out && !o.left);
+      const q = !g.versus && g.players.find((o) => o.out && !o.left);
       if (q) {
         q.out = false;
         setState(q, 'ko');
@@ -3268,6 +3402,12 @@
   /** The players' own shots: clouds, rays, honey and pies. */
   function myShotHits(g, pr) {
     const r = pr.type === 'cloud' ? 40 : 16;
+    if (pr.type === 'cloud') hitRivals(g, pr.owner, pr.x - r, pr.y - r, pr.x + r, pr.y + r, RIVAL_CLOUD_DAMAGE, Math.sign(pr.vx), 3, pr.hit);
+    if (pr.type === 'pie' && hitRivals(g, pr.owner, pr.x - r, pr.y - r, pr.x + r, pr.y + r, PIE_DAMAGE, Math.sign(pr.vx) || 1, 3)) {
+      pr.gone = true;
+      g.events.push({ type: 'pieSplat', x: pr.x, y: pr.y });
+      return;
+    }
     for (const e of g.enemies) {
       if (e.dead || e.hidden || e.state === 'enter') continue;
       const s = sizeOf(e);
@@ -3332,6 +3472,7 @@
         for (const q of g.enemies) {
           if (!q.dead && Math.abs(q.x - f.x) < FIST_RADIUS + sizeOf(q).hw) hurtEnemy(g, q, FIST_DAMAGE, 0, 0, f.owner, true);
         }
+        hitRivals(g, f.owner, f.x - FIST_RADIUS, -100, f.x + FIST_RADIUS, VIEW_H, FIST_DAMAGE, 0, 6);
         g.events.push({ type: 'fist', x: f.x });
       }
     }
@@ -3438,6 +3579,7 @@
     const near = (x) => x > g.camX - 120 && x < g.camX + VIEW_W + 120;
     return {
       mode: 'adventure',
+      versus: g.versus,
       level: g.level,
       phase: g.phase,
       phaseT: g.phaseT,
@@ -3471,6 +3613,7 @@
         love: p.love, hug: p.hugging > 0, moustache: p.moustache, nap: p.nap, invincible: p.invincible,
         gold: !!p.gold, dash: p.dash, dashKind: p.dashKind, car: p.car, clown: p.clown, piano: p.piano, boat: p.boat, swim: p.swim,
         swarm: p.swarm, stingAt: p.swarm > 0 ? p.stingAt : null, pumpkin: p.pumpkin, mirage: p.mirage, surf: p.surf,
+        ...(g.versus ? { lives: p.lives } : {}),
         stats: p.stats,
       })),
       enemies: g.enemies.map((e) => ({
@@ -3493,6 +3636,7 @@
     PLAYER_HW, PLAYER_H, MOVES, CREATURES, BOSSES, LEVELS, LEVEL_END,
     GUARD_HITS, GUARD_WINDOW, GUARD_TICKS, SHOVE_TICKS, SHOVE_RANGE, SHOVE_DAMAGE,
     KO_TICKS, READY_TICKS, BOSS_INTRO_TICKS, CLEARED_TICKS, END_TICKS, HEART_HEAL, COIN_SCORE, STOMP_DAMAGE,
+    RIVAL_SCORE, RIVAL_KO_SCORE,
     CHARGE_DAMAGE, WAVE_DAMAGE, BOULDER_DAMAGE, SHOT_DAMAGE, BLOCK_SHARE, DROP_EVERY,
     LEVEL_CODES, CLUE_HITS, CLUE_X, SURF_H, ERUPT_WARN, HOLE_TICKS, SCARE_TICKS,
     CODES, POWER_TICKS, FIST_WARN, FIST_DAMAGE, CAR_DAMAGE, RUGBY_DAMAGE, FREEZE_TICKS, PIANO_TICKS, JUGGLE_TICKS,

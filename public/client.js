@@ -259,15 +259,24 @@
       setVenueButtons(msg.venue || 'ring', 'venues-room');
     }
     if (msg.kind === 'adventure') {
-      $('waiting-title').textContent = msg.host ? 'Your adventure is ready' : `${host}'s adventure`;
+      $('waiting-title').textContent = msg.versus
+        ? (msg.host ? 'Your Rivals adventure is ready' : `${host}'s Rivals adventure`)
+        : msg.host ? 'Your adventure is ready' : `${host}'s adventure`;
       const LV = window.BoxerAdventure && window.BoxerAdventure.LEVELS[msg.level || 0];
       const from = LV ? ` Starting at level ${(msg.level || 0) + 1}: ${LV.name}.` : '';
-      $('room-note').textContent = msg.host
-        ? `Send the link to up to three friends to play together. Start when everyone is in.${from}`
-        : `${n} in the team. Waiting for ${host} to start.${from}`;
+      const rules = 'You can hit each other as well as the creatures, and the most points wins.';
+      if (msg.versus) {
+        $('room-note').textContent = msg.host
+          ? `${rules} Send the link to one, two or three friends. Start when everyone is in.${from}`
+          : `${rules} Waiting for ${host} to start.${from}`;
+      } else {
+        $('room-note').textContent = msg.host
+          ? `Send the link to up to three friends to play together. Start when everyone is in.${from}`
+          : `${n} in the team. Waiting for ${host} to start.${from}`;
+      }
       $('start').textContent = 'Start the adventure';
       $('start').hidden = !msg.host;
-      $('start').disabled = false;
+      $('start').disabled = n < (msg.min || 1);
       $('add-bot').hidden = true;
       show('waiting');
       return;
@@ -1518,6 +1527,7 @@
   const advLevel = () => Number((document.querySelector('[data-adv-level].on') || { dataset: {} }).dataset.advLevel) || 0;
   $('adventure-solo').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', solo: true, level: advLevel() }); });
   $('adventure-team').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', level: advLevel() }); });
+  $('adventure-versus').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', versus: true, level: advLevel() }); });
   $('join-form').addEventListener('submit', (e) => {
     e.preventDefault();
     beforeMatchmaking();

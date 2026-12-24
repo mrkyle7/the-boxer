@@ -611,6 +611,38 @@ test('total points: someone who leaves a team game keeps theirs, once', async ()
   });
 });
 
+test('Rivals: takes two, can hit each other, and stays off the leaderboards', async () => {
+  await withServer(async (port, connect) => {
+    const a = await connect('userjwt=Ann');
+    const b = await connect('userjwt=Bob');
+    a.send({ t: 'adventure', versus: true, level: 0 });
+    const room = await a.next((m) => m.t === 'room');
+    assert.strictEqual(room.versus, true);
+    assert.strictEqual(room.min, 2);
+    a.send({ t: 'start' });
+    await a.next((m) => m.t === 'error');
+    b.send({ t: 'join', code: room.code });
+    await a.next((m) => m.t === 'room' && m.players.length === 2);
+    a.send({ t: 'start' });
+    await b.next((m) => m.t === 'start' && m.mode === 'adventure');
+    const g = rooms.get(room.code).game;
+    assert.strictEqual(g.versus, true);
+    // 700 points, 400 of them from punching Bob.
+    Object.assign(g.players[0].stats, { score: 700, rivalScore: 400 });
+    g.players[1].stats.score = 250;
+    // Saving isn't on offer: Bob just leaves, with his points counted.
+    b.send({ t: 'saveQuit' });
+    assert.strictEqual((await b.next((m) => m.t === 'saved')).ok, false);
+    await a.next((m) => m.t === 'playerLeft');
+    g.over = true;
+    await a.next((m) => m.t === 'adventureOver');
+    const board = async (n) => (await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=${n}`)).json()).scores;
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepStrictEqual(await board('total'), [{ name: 'Ann', score: 300 }, { name: 'Bob', score: 250 }]);
+    assert.deepStrictEqual(await board(2), []);
+  });
+});
+
 // Every game's logo has the Cheetah Moon in it: a gold moon with a cheetah's
 // dark spots (ADDING_A_GAME.md, "The Cheetah Moon").
 test('the icon has the Cheetah Moon in it', () => {

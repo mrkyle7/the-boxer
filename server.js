@@ -67,7 +67,7 @@ function serveStatic(req, res) {
 //
 // An adventure room (kind 'adventure') is the platformer in
 // public/adventure.js instead: one to four people play it together, and
-// there are no bots.
+// there are no bots. With `versus` on it's Rivals: they can hit each other too.
 
 const MAX_PLAYERS = Game.MAX_FIGHTERS;
 // Where a fight happens: the plain ring, or one of the adventure's settings
@@ -135,7 +135,7 @@ const simOf = (room) => (adventure(room) ? Adventure : Game);
 const isOver = (room) => (adventure(room) ? room.game.over : room.game.phase === 'matchEnd');
 const fighting = (room) => Boolean(room.game) && !isOver(room);
 /** The fewest it takes to start (or play again). */
-const minPlayers = (room) => (adventure(room) ? 1 : 2);
+const minPlayers = (room) => (adventure(room) && !room.versus ? 1 : 2);
 
 /** Tells everyone in a private room who's there, before the fight. */
 function sendRoom(room) {
@@ -143,7 +143,7 @@ function sendRoom(room) {
   const bots = room.players.map((p) => (p.isBot ? p.level : null));
   const host = room.players.indexOf(hostOf(room));
   room.players.forEach((p, i) => send(p, {
-    t: 'room', code: room.code, kind: room.kind, level: room.level, venue: room.venue, players: names, bots, hostIndex: host, you: i, host: i === host, max: MAX_PLAYERS,
+    t: 'room', code: room.code, kind: room.kind, versus: !!room.versus, min: minPlayers(room), level: room.level, venue: room.venue, players: names, bots, hostIndex: host, you: i, host: i === host, max: MAX_PLAYERS,
   }));
 }
 
@@ -157,7 +157,7 @@ function startAdventure(room) {
   // How much of each player's score is in their total already: what was
   // counted when the save was made (nothing, for saves from before totals).
   room.counted = [resume ? resume.counted || 0 : 0];
-  room.game = Adventure.createGame(names, { level: room.level, resume, seed: Math.floor(Math.random() * 2 ** 31) });
+  room.game = Adventure.createGame(names, { level: room.level, versus: room.versus, resume, seed: Math.floor(Math.random() * 2 ** 31) });
   room.rematch = new Set();
   room.fighters.forEach((p, i) => {
     p.seat = i;
@@ -183,7 +183,8 @@ function startAdventure(room) {
 /**
  * Adds what players have gained since they were last counted to their totals:
  * everyone's when the adventure ends, and one player's (`only`, their seat)
- * when they leave before that.
+ * when they leave before that. Points from hitting rivals aren't counted: two
+ * friends could take turns punching each other to the top.
  */
 function countPoints(room, only) {
   const g = room.game;
@@ -192,8 +193,8 @@ function countPoints(room, only) {
   room.fighters.forEach((p, i) => {
     if (!p || (only !== undefined && i !== only)) return;
     const { name, stats } = g.players[i];
-    gains.push({ name, account: p.account && p.account.id, points: stats.score - (room.counted[i] || 0) });
-    room.counted[i] = stats.score;
+    gains.push({ name, account: p.account && p.account.id, points: stats.score - stats.rivalScore - (room.counted[i] || 0) });
+    room.counted[i] = stats.score - stats.rivalScore;
   });
   return scores.gain(gains).catch((err) => console.error('Total points:', err.message));
 }
@@ -202,6 +203,7 @@ function countPoints(room, only) {
 function recordScore(room) {
   const g = room.game;
   if (!scores || !g) return;
+  if (g.versus) { countPoints(room); return; } // the boards are for playing together
   // One entry per player: their own score, on the board for games this size.
   const players = g.players.length;
   const entries = g.players.map((p) => ({
@@ -378,12 +380,13 @@ const handlers = {
     room.players.push(makeBot(room, msg.level));
     startMatch(room);
   },
-  /** An adventure: on your own (solo) or a room for friends to join. */
+  /** An adventure: on your own (solo), a room for friends to join, or one for rivals (versus). */
   adventure(ws, msg) {
     leaveRoom(ws);
     const room = createRoom(false, 'adventure');
     // Which level to start on (all four can be picked from the lobby).
     room.level = Math.max(0, Math.min(Adventure.LEVELS.length - 1, Math.floor(Number(msg.level)) || 0));
+    room.versus = !!msg.versus && !msg.solo;
     addPlayer(room, ws);
     if (msg.solo) startMatch(room);
     else sendRoom(room);
@@ -412,8 +415,8 @@ const handlers = {
   saveQuit(ws) {
     const room = ws.room;
     if (!room || !adventure(room)) return;
-    if (!fighting(room)) {
-      // It ended just as they pressed it: nothing to save.
+    if (!fighting(room) || room.versus) {
+      // It ended just as they pressed it (or it's Rivals, which can't be saved): nothing to save.
       leaveRoom(ws);
       return send(ws, { t: 'saved', ok: false });
     }
