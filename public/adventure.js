@@ -19,10 +19,8 @@
 // later. When the last one is gone, it's game over. Beat a boss and it's on
 // to the next level, everyone back in with full health.
 //
-// Rivals (createGame's `versus`) is the same adventure for two to four, only
-// you can hit each other too, for damage and points, and whoever has the most
-// points at the end wins. Everyone has lives of their own, and there are no
-// team challenges. See "Rivals" below.
+// Rivals (createGame's `versus`) is exactly the same adventure, only you can
+// hit each other too, for damage and points. See "Rivals" below.
 //
 // The cheat codes from the ring work here too, turned on the creatures (see
 // cheat() below): type the word while you play.
@@ -1038,9 +1036,8 @@
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
       typed: '', typing: '', superUsed: false, invincible: 0,
-      lives: 0, hitBy: -1, hitAt: 0, // Rivals: their own lives, and who hit them last
-      // score: their own share of the team's; rivalScore: how much of it came from hitting rivals
-      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0, rivalKos: 0, rivalScore: 0 },
+      hitBy: -1, hitAt: 0, // Rivals: who hit them last, and when
+      stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0, rivalKos: 0 }, // score: their own share of the team's
       ...noPowers(),
     };
   }
@@ -1060,7 +1057,7 @@
     const n = names.length;
     const g = {
       mode: 'adventure',
-      versus: !!opts.versus && n > 1, // Rivals: you can hit each other
+      versus: !!(opts.resume ? opts.resume.versus : opts.versus), // Rivals: you can hit each other
       level: 0,
       L: LEVELS[0],
       phase: 'ready',
@@ -1079,7 +1076,6 @@
       won: false,
       events: [],
     };
-    if (g.versus) for (const p of g.players) p.lives = LIVES_EACH;
     // Carrying on from a save: where it got to at the start of that level.
     if (opts.resume) {
       const r = opts.resume;
@@ -1106,7 +1102,7 @@
   function progress(g, seat = 0) {
     const c = g.checkpoint;
     // `mine`: the saver's own part of the score, so carrying on keeps it.
-    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, stars: c.stars.slice(), from: g.from, mine: (c.mine && c.mine[seat]) || 0 };
+    return { level: c.level, score: c.score, lives: Math.max(1, c.lives), golden: c.golden.slice(), secrets: c.secrets, stars: c.stars.slice(), from: g.from, ...(g.versus ? { versus: true } : {}), mine: (c.mine && c.mine[seat]) || 0 };
   }
 
   /** Sets up a level: everyone in at the start, back on their feet. */
@@ -1138,7 +1134,7 @@
     g.inRoom = null;
     g.stash = null;
     g.foundHere = [];
-    g.coop = g.versus ? null : Coop.create(level); // rivals don't do team challenges
+    g.coop = Coop.create(level);
     // This time: how many secret rooms, which ways in, who lives in each,
     // and which has the golden glove.
     const L = g.L;
@@ -1533,13 +1529,13 @@
   }
 
   function respawn(g, p, i) {
-    if ((g.versus ? p.lives : g.lives) <= 0) {
+    if (g.lives <= 0) {
       p.out = true;
       g.events.push({ type: 'out', i });
       checkLost(g);
       return;
     }
-    if (g.versus) p.lives--; else g.lives--;
+    g.lives--;
     // Back in near where they were, or with whoever is still going.
     Object.assign(p, noPowers(), {
       x: respawnX(g, p), y: -40, vx: 0, vy: 0, onGround: false, hp: MAX_HP, fell: false,
@@ -3051,10 +3047,6 @@
       e.asleep = 0;
     }
     if (p) p.stats.damage += damage;
-    if (boss && p && g.versus) {
-      e.by = e.by || g.players.map(() => 0);
-      e.by[byIndex] += damage;
-    }
     const s = sizeOf(e);
     g.events.push({ type: 'hit', x: e.x, y: e.y - s.h / 2, damage, big: damage >= 15, quiet });
     if (!boss && !quiet && !e.frozen && !e.cuddled) {
@@ -3083,13 +3075,7 @@
       e.state = 'dead';
       e.t = 0;
       g.score += CREATURES[e.type].score;
-      if (p) p.stats.kos++;
-      if (e.by) {
-        // Rivals share a boss's points by how much of the damage each did,
-        // so nobody can wait about and nick them all with the last punch.
-        const all = e.by.reduce((a, b) => a + b, 0);
-        g.players.forEach((q, k) => { q.stats.score += Math.round((CREATURES[e.type].score * e.by[k]) / all); });
-      } else if (p) p.stats.score += CREATURES[e.type].score;
+      if (p) { p.stats.kos++; p.stats.score += CREATURES[e.type].score; }
       g.events.push({ type: 'down', x: e.x, y: e.y, kind: e.type, score: CREATURES[e.type].score });
       if (boss) bossDown(g, e);
       else {
@@ -3165,17 +3151,12 @@
   // (the moves, the car, the fist, the pies...) hit rivals too; ones that
   // change a creature (freezing, shrinking, sending to sleep) don't.
 
-  function rivalScore(p, points) {
-    p.stats.score += points;
-    p.stats.rivalScore += points;
-  }
-
   /** Player i has knocked out player j. */
   function rivalDown(g, i, j) {
     const p = g.players[i];
     p.stats.rivalKos++;
     g.score += RIVAL_KO_SCORE;
-    rivalScore(p, RIVAL_KO_SCORE);
+    p.stats.score += RIVAL_KO_SCORE;
     g.events.push({ type: 'rivalDown', i, j, points: RIVAL_KO_SCORE });
   }
 
@@ -3192,7 +3173,7 @@
     const points = dealt * RIVAL_SCORE;
     p.stats.damage += dealt;
     g.score += points;
-    rivalScore(p, points);
+    p.stats.score += points;
     g.events.push({ type: 'rivalHit', i, j, x: q.x, y: q.y - 70, points, damage: dealt });
     if (q.state === 'ko') rivalDown(g, i, j);
     else { q.hitBy = i; q.hitAt = g.tick; }
@@ -3387,9 +3368,9 @@
         g.events.push({ type: 'goldenAll' });
       }
     } else if (pk.type === 'life') {
-      if (g.versus) p.lives++; else g.lives++;
+      g.lives++;
       // Anyone already out comes straight back in with it.
-      const q = !g.versus && g.players.find((o) => o.out && !o.left);
+      const q = g.players.find((o) => o.out && !o.left);
       if (q) {
         q.out = false;
         setState(q, 'ko');
@@ -3613,7 +3594,6 @@
         love: p.love, hug: p.hugging > 0, moustache: p.moustache, nap: p.nap, invincible: p.invincible,
         gold: !!p.gold, dash: p.dash, dashKind: p.dashKind, car: p.car, clown: p.clown, piano: p.piano, boat: p.boat, swim: p.swim,
         swarm: p.swarm, stingAt: p.swarm > 0 ? p.stingAt : null, pumpkin: p.pumpkin, mirage: p.mirage, surf: p.surf,
-        ...(g.versus ? { lives: p.lives } : {}),
         stats: p.stats,
       })),
       enemies: g.enemies.map((e) => ({

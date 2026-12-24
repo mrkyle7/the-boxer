@@ -29,7 +29,6 @@ test('a punch hurts a rival, and scores for the damage it does', () => {
   assert.strictEqual(b.hp, 90);
   assert.strictEqual(a.hp, 100);
   assert.strictEqual(a.stats.score, 10 * A.RIVAL_SCORE);
-  assert.strictEqual(a.stats.rivalScore, 100);
   assert.strictEqual(b.stats.score, 0);
   assert.strictEqual(events(g, 'rivalHit').length, 1);
 });
@@ -43,10 +42,6 @@ test('playing together, nobody can hit anybody', () => {
   assert.strictEqual(g.players[1].hp, 100);
   assert.strictEqual(g.players[0].stats.score, 0);
   assert.ok(g.coop, 'and the team challenge is there');
-});
-
-test('on your own it is just the adventure', () => {
-  assert.strictEqual(A.createGame(['Ann'], { versus: true }).versus, false);
 });
 
 test('a guard takes most of it, from the front only', () => {
@@ -85,7 +80,7 @@ test('two punches at the same moment both land, even the last ones', () => {
   }
 });
 
-test('a knockout scores more, and costs the loser one of their own lives', () => {
+test('a knockout scores more, and costs the team a life like any other', () => {
   const g = rivals();
   const [a, b] = g.players;
   b.hp = 6;
@@ -95,22 +90,8 @@ test('a knockout scores more, and costs the loser one of their own lives', () =>
   assert.strictEqual(a.stats.rivalKos, 1);
   assert.strictEqual(a.stats.score, 6 * A.RIVAL_SCORE + A.RIVAL_KO_SCORE); // only the health they had left
   run(g, A.KO_TICKS);
-  assert.strictEqual(b.lives, A.LIVES_EACH - 1);
-  assert.strictEqual(a.lives, A.LIVES_EACH);
+  assert.strictEqual(g.lives, 2 * A.LIVES_EACH - 1);
   assert.strictEqual(b.hp, 100);
-});
-
-test('out of lives you are out, and the others play on; everyone is back for the next level', () => {
-  const g = rivals(['Ann', 'Bob', 'Cat']);
-  g.players[1].lives = 0;
-  g.players[1].hp = 1;
-  A.pressAction(g, 0, 'punch');
-  run(g, A.KO_TICKS + 20);
-  assert.ok(g.players[1].out);
-  assert.strictEqual(g.phase, 'run');
-  A.loadLevel(g, 1);
-  assert.ok(!g.players[1].out);
-  assert.strictEqual(g.coop, null, 'no team challenges');
 });
 
 test('knocking someone down a hole counts, falling down one later does not', () => {
@@ -162,34 +143,32 @@ test('spikes give it back, once', () => {
   assert.strictEqual(g.players[0].hp, 93);
 });
 
-test('a boss’s points are shared by who did the damage', () => {
-  const g = rivals();
-  A.spawnBoss(g);
-  const boss = g.enemies.find((e) => A.CREATURES[e.type].kind === 'boss');
-  boss.state = 'dizzy';
-  boss.maxHp = boss.hp = 300;
-  A.hurtEnemy(g, boss, 150, 1, 0, 0); // half as much again, dizzy
-  boss.state = 'dizzy';
-  A.hurtEnemy(g, boss, 50, 1, 0, 1);
-  assert.ok(boss.dead);
-  const { score } = A.CREATURES[boss.type];
-  assert.strictEqual(g.players[0].stats.score, score * 0.75);
-  assert.strictEqual(g.players[1].stats.score, score * 0.25);
+test('everything else is the normal adventure, tick for tick, while nobody hits anybody', () => {
+  const play = (versus) => {
+    const g = A.createGame(['Ann', 'Bob'], { versus, seed: 9 });
+    for (let t = 0; t < 900; t++) {
+      // Bob well behind Ann, both walking and Ann punching what she meets.
+      A.setHeld(g, 0, { right: t > 90 });
+      A.setHeld(g, 1, { right: t > 200 });
+      if (t % 40 === 0 && g.players[0].x - g.players[1].x > 150) A.pressAction(g, 0, 'punch');
+      A.step(g);
+    }
+    assert.strictEqual(events(g, 'rivalHit').length, 0);
+    assert.ok(g.players[0].stats.score > 0);
+    const s = A.snapshot(g);
+    delete s.versus;
+    return s;
+  };
+  const normal = play(false);
+  assert.ok(normal.coop, 'with the team challenge');
+  assert.deepStrictEqual(play(true), normal);
 });
 
-test('a 1UP is for whoever grabs it', () => {
-  const g = rivals();
-  g.extra.push({ id: 'x', type: 'life', x: 300, y: GY - 40 });
-  run(g, 1);
-  assert.strictEqual(g.players[0].lives, A.LIVES_EACH + 1);
-  assert.strictEqual(g.players[1].lives, A.LIVES_EACH);
-});
-
-test('the snapshot says it is Rivals, and everyone’s lives', () => {
-  const s = A.snapshot(rivals());
-  assert.strictEqual(s.versus, true);
-  assert.deepStrictEqual(s.players.map((p) => p.lives), [3, 3]);
-  assert.strictEqual(s.coop, null);
+test('a save remembers it was Rivals', () => {
+  const save = A.progress(rivals());
+  assert.strictEqual(save.versus, true);
+  assert.strictEqual(A.createGame(['Ann', 'Bob'], { resume: save }).versus, true);
+  assert.strictEqual('versus' in A.progress(rivals(undefined, { versus: false })), false);
 });
 
 test('four of them mashing away through every level: nothing breaks', () => {
@@ -210,9 +189,10 @@ test('four of them mashing away through every level: nothing breaks', () => {
       g.events = [];
     }
     JSON.stringify(A.snapshot(g));
+    // (Creatures drowned in a flood score for the team, not for anyone in it.)
+    assert.ok(g.players.reduce((sum, p) => sum + p.stats.score, 0) <= g.score);
     for (const p of g.players) {
-      assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.stats.score) && p.lives >= 0, `level ${level + 1}`);
-      assert.ok(p.stats.score >= p.stats.rivalScore);
+      assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.stats.score), `level ${level + 1}`);
     }
   }
 });

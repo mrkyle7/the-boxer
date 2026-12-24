@@ -135,7 +135,7 @@ const simOf = (room) => (adventure(room) ? Adventure : Game);
 const isOver = (room) => (adventure(room) ? room.game.over : room.game.phase === 'matchEnd');
 const fighting = (room) => Boolean(room.game) && !isOver(room);
 /** The fewest it takes to start (or play again). */
-const minPlayers = (room) => (adventure(room) && !room.versus ? 1 : 2);
+const minPlayers = (room) => (adventure(room) ? 1 : 2);
 
 /** Tells everyone in a private room who's there, before the fight. */
 function sendRoom(room) {
@@ -143,7 +143,7 @@ function sendRoom(room) {
   const bots = room.players.map((p) => (p.isBot ? p.level : null));
   const host = room.players.indexOf(hostOf(room));
   room.players.forEach((p, i) => send(p, {
-    t: 'room', code: room.code, kind: room.kind, versus: !!room.versus, min: minPlayers(room), level: room.level, venue: room.venue, players: names, bots, hostIndex: host, you: i, host: i === host, max: MAX_PLAYERS,
+    t: 'room', code: room.code, kind: room.kind, versus: !!room.versus, level: room.level, venue: room.venue, players: names, bots, hostIndex: host, you: i, host: i === host, max: MAX_PLAYERS,
   }));
 }
 
@@ -183,8 +183,7 @@ function startAdventure(room) {
 /**
  * Adds what players have gained since they were last counted to their totals:
  * everyone's when the adventure ends, and one player's (`only`, their seat)
- * when they leave before that. Points from hitting rivals aren't counted: two
- * friends could take turns punching each other to the top.
+ * when they leave before that.
  */
 function countPoints(room, only) {
   const g = room.game;
@@ -193,8 +192,8 @@ function countPoints(room, only) {
   room.fighters.forEach((p, i) => {
     if (!p || (only !== undefined && i !== only)) return;
     const { name, stats } = g.players[i];
-    gains.push({ name, account: p.account && p.account.id, points: stats.score - stats.rivalScore - (room.counted[i] || 0) });
-    room.counted[i] = stats.score - stats.rivalScore;
+    gains.push({ name, account: p.account && p.account.id, points: stats.score - (room.counted[i] || 0) });
+    room.counted[i] = stats.score;
   });
   return scores.gain(gains).catch((err) => console.error('Total points:', err.message));
 }
@@ -203,7 +202,6 @@ function countPoints(room, only) {
 function recordScore(room) {
   const g = room.game;
   if (!scores || !g) return;
-  if (g.versus) { countPoints(room); return; } // the boards are for playing together
   // One entry per player: their own score, on the board for games this size.
   const players = g.players.length;
   const entries = g.players.map((p) => ({
@@ -415,8 +413,8 @@ const handlers = {
   saveQuit(ws) {
     const room = ws.room;
     if (!room || !adventure(room)) return;
-    if (!fighting(room) || room.versus) {
-      // It ended just as they pressed it (or it's Rivals, which can't be saved): nothing to save.
+    if (!fighting(room)) {
+      // It ended just as they pressed it: nothing to save.
       leaveRoom(ws);
       return send(ws, { t: 'saved', ok: false });
     }
@@ -442,6 +440,7 @@ const handlers = {
       const room = createRoom(false, 'adventure');
       room.level = Math.max(0, Math.min(Adventure.LEVELS.length - 1, Math.floor(Number(save.level)) || 0));
       room.resume = save;
+      room.versus = !!save.versus;
       room.resumer = ws;
       addPlayer(room, ws);
       if (msg.solo) startMatch(room);

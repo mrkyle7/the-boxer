@@ -264,19 +264,13 @@
         : msg.host ? 'Your adventure is ready' : `${host}'s adventure`;
       const LV = window.BoxerAdventure && window.BoxerAdventure.LEVELS[msg.level || 0];
       const from = LV ? ` Starting at level ${(msg.level || 0) + 1}: ${LV.name}.` : '';
-      const rules = 'You can hit each other as well as the creatures, and the most points wins.';
-      if (msg.versus) {
-        $('room-note').textContent = msg.host
-          ? `${rules} Send the link to one, two or three friends. Start when everyone is in.${from}`
-          : `${rules} Waiting for ${host} to start.${from}`;
-      } else {
-        $('room-note').textContent = msg.host
-          ? `Send the link to up to three friends to play together. Start when everyone is in.${from}`
-          : `${n} in the team. Waiting for ${host} to start.${from}`;
-      }
+      const rules = msg.versus ? 'You can hit each other as well as the creatures. ' : '';
+      $('room-note').textContent = rules + (msg.host
+        ? `Send the link to up to three friends to play together. Start when everyone is in.${from}`
+        : `${n} in the team. Waiting for ${host} to start.${from}`);
       $('start').textContent = 'Start the adventure';
       $('start').hidden = !msg.host;
-      $('start').disabled = n < (msg.min || 1);
+      $('start').disabled = false;
       $('add-bot').hidden = true;
       show('waiting');
       return;

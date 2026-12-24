@@ -29,14 +29,11 @@ Eight levels, each with its own creatures and a boss in a ring at the end. Beat 
 
 ### Rivals
 
-**Rivals** (two to four players, next to **Team up** in the lobby) is the same adventure, only you can hit each other as well as the creatures. Whoever has the most points at the end wins, so there's a choice to make: chase coins and creatures, or chase each other.
+**Rivals** (next to **Team up** in the lobby) is exactly the same adventure, with the same shared lives, team challenges, saving and leaderboards, only you can hit each other as well as the creatures.
 
-- Punches, kicks and landing on someone's head all hurt your rivals: 10 points for every point of damage, and 500 more for a knockout (or for knocking someone down a hole).
+- Punches, kicks and landing on someone's head all hurt: 10 points for every point of damage, and 500 more for a knockout (or for knocking someone down a hole).
 - Block to soak up most of a punch or kick from the front. After a hit you flash for a moment, and nothing can hurt you until it stops.
-- Everyone has three lives of their own, shown with their score on their card. A 1UP is for whoever grabs it. Anyone who's out comes back for the next level.
-- A boss's points are shared out by how much of the damage each of you did.
-- Cheat codes that hit things hit rivals too (the moves, the car, the giant fist, the pies, the charge and so on). Ones that change a creature (freezing, shrinking, honey, the lullaby) still only work on creatures.
-- There are no team challenges, and it can't be saved. The leaderboards are for playing together, so Rivals games don't go on them; coins and creatures still count towards your **Total points**, but points from hitting each other don't.
+- Cheat codes that hit things hit each other too (the moves, the car, the giant fist, the pies, the charge and so on). Ones that change a creature (freezing, shrinking, honey, the lullaby) still only work on creatures.
 
 ### Secrets
 
