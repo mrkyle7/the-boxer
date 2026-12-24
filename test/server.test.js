@@ -611,6 +611,40 @@ test('total points: someone who leaves a team game keeps theirs, once', async ()
   });
 });
 
+test('Rivals: saved, carried on and on the leaderboards like any adventure', async () => {
+  await withServer(async (port, connect) => {
+    const a = await connect('userjwt=Ann');
+    const b = await connect('userjwt=Bob');
+    const pair = async (first) => {
+      a.send(first);
+      const room = await a.next((m) => m.t === 'room');
+      assert.strictEqual(room.versus, true);
+      b.send({ t: 'join', code: room.code });
+      await a.next((m) => m.t === 'room' && m.players.length === 2);
+      a.send({ t: 'start' });
+      await a.next((m) => m.t === 'start' && m.mode === 'adventure');
+      await b.next((m) => m.t === 'start');
+      const g = rooms.get(room.code).game;
+      assert.strictEqual(g.versus, true);
+      return g;
+    };
+    await pair({ t: 'adventure', versus: true, level: 1 });
+    a.send({ t: 'saveQuit' });
+    const saved = await a.next((m) => m.t === 'saved');
+    assert.strictEqual(saved.ok, true);
+    assert.strictEqual(saved.save.versus, true);
+    const g = await pair({ t: 'resume' });
+    assert.strictEqual(g.level, 1);
+    g.players[0].stats.score = 700;
+    g.players[1].stats.score = 250;
+    g.over = true;
+    assert.strictEqual((await a.next((m) => m.t === 'leaderboard')).rank, 1);
+    const board = async (n) => (await (await fetch(`http://127.0.0.1:${port}/api/leaderboard?players=${n}`)).json()).scores.map((e) => [e.name, e.score]);
+    assert.deepStrictEqual(await board(2), [['Ann', 700], ['Bob', 250]]);
+    assert.deepStrictEqual(await board('total'), [['Ann', 700], ['Bob', 250]]);
+  });
+});
+
 // Every game's logo has the Cheetah Moon in it: a gold moon with a cheetah's
 // dark spots (ADDING_A_GAME.md, "The Cheetah Moon").
 test('the icon has the Cheetah Moon in it', () => {

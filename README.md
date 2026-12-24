@@ -27,6 +27,16 @@ Eight levels, each with its own creatures and a boss in a ring at the end. Beat 
 7. **Candy Land.** Gummy bears crouch and take huge leaps at you, cupcakes lob sprinkles, candyfloss clouds drift over dropping gumdrops, and peppermints roll. The boss is **the Gingerbread Giant**, who stomps, throws gumballs, leaps across the ring and makes it rain sweets.
 8. **Moon Base.** Low gravity: everyone jumps much higher (the creatures too). Aliens vanish and pop up right beside you to zap you, UFOs float over dropping laser blasts, robots rear up and charge, and moonbugs burrow like the sandworms. The boss is **Mecha Max**, the champion from outer space: charges, moon rocks, leaps and meteor showers, and once he's angry, rolling balls of plasma.
 
+### Rivals
+
+**Rivals** (next to **Team up** in the lobby) is exactly the same adventure, with the same shared lives, team challenges, saving and leaderboards, only you can hit each other as well as the creatures.
+
+- Punches, kicks and landing on someone's head all hurt: 10 points for every point of damage, and 500 more for a knockout (or for knocking someone down a hole).
+- Block to soak up most of a punch or kick from the front. After a hit you flash for a moment, and nothing can hurt you until it stops.
+- Cheat codes that hit things hit each other too (the moves, the car, the giant fist, the pies, the charge and so on). Ones that change a creature (freezing, shrinking, honey, the lullaby) still only work on creatures.
+
+### Secrets
+
 Every level also hides secrets: two to five secret rooms each game, picked at random, with their ways in picked at random too, and who you'll meet inside. Nobody's telling where, and they don't stay put from one game to the next. Go exploring (and don't assume every hole is the end of you). One of the rooms on each level has its golden glove. Each level also has a cheat code of its own, which only works there. It isn't written down here: somebody (or something) in the secret rooms knows it. Every level also has one odd thing of its own, different on each: if something looks out of place, try things on it.
 
 ### Team challenges

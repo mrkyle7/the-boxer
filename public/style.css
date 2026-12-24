@@ -40,6 +40,7 @@ body {
 .bot-pick.adventure-pick > span { color: var(--gold); font-weight: 600; }
 .btn-adventure { background: #23471f; border-color: #3f7d36; }
 .btn-adventure:hover { background: #2d5a27; border-color: #57a14b; }
+.adv-about { margin: 8px 0 0; font-size: 13px; opacity: 0.8; }
 .adv-levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
 .adv-levels button {
   flex: 1 1 0; min-width: 0; font: inherit; font-weight: 700; font-size: 14px; color: var(--muted);

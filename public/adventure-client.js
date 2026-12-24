@@ -188,6 +188,15 @@
       case 'out':
         if (snap && snap.players.length > 1) announce(`${nameOf(e.i)} is out`, 'No lives left', '#ff8a8a', 80);
         break;
+      case 'rivalHit':
+        // ('hurt' or 'block' has already shown the blow itself.)
+        if (e.points) floatText(e.x, e.y - 62, `+${e.points}`, art().PALETTE[e.i].name, 24);
+        if (e.i === me && e.damage >= 15) hitStop(60);
+        break;
+      case 'rivalDown':
+        announce('Knockout!', `${nameOf(e.i)} floored ${nameOf(e.j)}: +${e.points}`, art().PALETTE[e.i].name, 80);
+        play('tinkle');
+        break;
       case 'respawn':
         play('poof');
         break;
@@ -508,6 +517,7 @@
     });
     const rows = [
       ...(ps.length > 1 ? [['Score', (p) => (p.stats.score || 0).toLocaleString()]] : []),
+      ...(snap.versus ? [['Rivals knocked out', (p) => p.stats.rivalKos]] : []),
       ['Creatures knocked out', (p) => p.stats.kos],
       ['Coins', (p) => p.stats.coins],
       ['Damage dealt', (p) => p.stats.damage],
@@ -676,7 +686,7 @@
       return;
     }
     const L = A.LEVELS[save.level];
-    $('adv-continue-text').textContent = `${note || 'Your saved adventure:'} Level ${save.level + 1}${L ? `: ${L.name}` : ''} \u00B7 Score ${Number(save.score).toLocaleString()} \u00B7 Lives ${save.lives}`;
+    $('adv-continue-text').textContent = `${note || (save.versus ? 'Your saved Rivals adventure:' : 'Your saved adventure:')} Level ${save.level + 1}${L ? `: ${L.name}` : ''} \u00B7 Score ${Number(save.score).toLocaleString()} \u00B7 Lives ${save.lives}`;
     $('adv-continue-solo').hidden = $('adv-continue-team').hidden = false;
     box.hidden = false;
   }
