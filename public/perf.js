@@ -97,5 +97,5 @@
     fine: () => fine && level === 0,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.BoxerPerf = api;
+  else root.BoxerPerf = root.BoxerTv ? root.BoxerTv.pace : api; // a TV has its own way (tv.js)
 })(typeof self !== 'undefined' ? self : this);

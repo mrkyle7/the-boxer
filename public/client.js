@@ -113,7 +113,8 @@
   let me = 0;
   let names = ['', ''];
   /** Whether to call this one "you": not on a TV that several of the players are looking at. */
-  const isYou = (i) => i === me && !(onTv && onTv.shared());
+  const isYou = (i) => i === me && !shared();
+  const shared = () => (onTv ? onTv.shared() : TV.shared());
   // 'side' for two fighters, 'ring' (seen from above) for three or four.
   let mode = 'side';
   let scenery = 'ring'; // where this fight is: 'ring' or an adventure setting (venues.js)
@@ -127,6 +128,7 @@
     if (onTv && onTv.message(msg)) return;
     if (msg.t === 'tvKey') { TV.watch(msg.key); return; }
     if (msg.t === 'onTv') { TV.playing(msg.on); return; }
+    if (msg.t === 'tvPace') { TV.pace(msg); return; }
     // Adventure mode has its own screen (adventure-client.js).
     if (msg.t === 'start' && msg.mode === 'adventure') { snap = null; display = null; showKeyboard(false); }
     const AV = window.BoxerAdventureView;
@@ -1126,7 +1128,7 @@
     let ac = null;
     let muted = load('boxer-muted') === '1';
     function ctxOk() {
-      if (muted || TV.showing()) return null; // the TV makes the noise
+      if (muted || (TV.showing() && !TV.streaming())) return null; // the TV makes the noise
       if (!ac) {
         try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
       }
@@ -1144,7 +1146,7 @@
       f.frequency.value = freq;
       const g = a.createGain();
       g.gain.value = gain;
-      src.connect(f).connect(g).connect(a.destination);
+      src.connect(f).connect(g).connect(TV.speaker(a));
       src.start();
     }
     function tone(a, freq, dur, gain, type, endFreq) {
@@ -1155,12 +1157,17 @@
       if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, a.currentTime + dur);
       g.gain.setValueAtTime(gain, a.currentTime);
       g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
-      o.connect(g).connect(a.destination);
+      o.connect(g).connect(TV.speaker(a));
       o.start();
       o.stop(a.currentTime + dur);
     }
     return {
       unlock() { ctxOk(); },
+      /** The audio itself, for sending to a TV (made when it's first asked for). */
+      context() {
+        if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { /* none */ } }
+        return ac;
+      },
       toggle() { muted = !muted; save('boxer-muted', muted ? '1' : '0'); return muted; },
       get muted() { return muted; },
       hit(power) {
@@ -2518,8 +2525,8 @@
       return;
     }
     const plain = !FX.fine();
-    if (plain && crowdHype < 0.01 && backRopes.every((r) => r.still())) {
-      // An older machine, and nothing going on: the whole hall is one picture.
+    if (onTv || (plain && crowdHype < 0.01 && backRopes.every((r) => r.still()))) {
+      // An older machine, and nothing going on (or a TV, any time): the whole hall is one picture.
       layer('sideAll', '', () => {
         drawSideBack();
         paintCrowd(0);
@@ -2831,7 +2838,7 @@
   function chooseLayout() {
     const portrait = window.innerHeight > window.innerWidth * 1.1;
     let next = 'wide';
-    if (flatScene()) next = 'wide';
+    if (flatScene() || TV.streaming()) next = 'wide';
     else if (mode === 'ring' && portrait) next = 'tall';
     else if (mode === 'ring' && touchScreen.matches) next = 'short';
     if (next === layout) return;
@@ -2875,7 +2882,7 @@
         ctx.fill();
       }
     };
-    if (!FX.fine() && crowdHype < 0.01 && ringRopes.every((r) => r.still())) {
+    if (onTv || (!FX.fine() && crowdHype < 0.01 && ringRopes.every((r) => r.still()))) {
       layer('ringAll', layout, () => {
         paintCrowd();
         drawRingFront();
@@ -3590,7 +3597,8 @@
       ctx.fillText(banner.sub, 0, 44);
     }
     ctx.restore();
-    if (--banner.life <= 0) banner = null;
+    banner.life -= steps;
+    if (banner.life <= 0) banner = null;
   }
 
   // ---- The cheat code, going in --------------------------------------------------
@@ -5663,7 +5671,7 @@
       const sl = slams[i];
       const lift = Math.max(0, 1 - sl.life / (SLAM_LIFE * 0.4)); // rests, then lifts and fades
       drawGiantFist(sl.x, sl.y, 1 - lift * 0.5, 1 - lift);
-      sl.life--;
+      sl.life -= steps;
       if (sl.life <= 0) slams.splice(i, 1);
     }
   }
@@ -5673,6 +5681,7 @@
   let crowdHype = 0;
   let lastFrame = performance.now();
 
+  let steps = 1; // 60ths of a second since the last frame, for what flies about
   let curDpr = 1; // the pixel ratio this frame is drawn at
 
   function resize() {
@@ -5717,15 +5726,27 @@
     if (stopped) snap = stopSnap;
     else stopSnap = null;
     try { drawFrame(now, stopped); } finally { if (stopped) snap = live; }
+    if (TV.streaming() && fighting()) TV.picture(canvas);
     requestAnimationFrame(frame);
   }
 
+  /** The hall or the scenery. On a TV it's a layer of its own, so it needn't be drawn for every picture. */
+  function behind(draw) {
+    if (!onTv) { draw(); return; }
+    onTv.backdrop(ctx, curDpr, W, H, `${mode}|${scenery}`, (c) => {
+      const front = ctx;
+      ctx = c;
+      try { draw(); } finally { ctx = front; }
+    });
+  }
+
   function drawFrame(now, stopped) {
-    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    const dt = Math.min(0.1, (now - lastFrame) / 1000);
+    steps = FX.steps(dt);
     lastFrame = now;
     // The adventure has its own canvas: this one's out of sight.
     if (window.BoxerAdventureView && window.BoxerAdventureView.active()) return;
-    if (TV.showing()) { clearEffects(); return; } // the TV has the picture
+    if (TV.showing() && !TV.streaming()) { clearEffects(); return; } // the TV has the picture
     const clock = now / 1000;
     chooseLayout();
     if (window.BoxerPerf && fighting()) window.BoxerPerf.frame(now);
@@ -5778,11 +5799,11 @@
     ctx.save();
     if (shake > 0.2) {
       FX.shakeBy(ctx, W, H, Math.min(shake, 16) * (FX.calm() ? 0.25 : 1));
-      shake *= 0.86;
+      shake *= 0.86 ** steps;
     }
     const ring = snap.mode === 'ring';
     if (ring && flatScene()) {
-      drawScene(clock);
+      behind(() => drawScene(clock));
       drawUsa(clock);
       drawHotdogShadows();
       drawFistUnder();
@@ -5798,7 +5819,7 @@
         drawFlatFighter(i, f, f.t + ticksSince, clock);
       }
     } else if (ring) {
-      drawRingScene(clock);
+      behind(() => drawRingScene(clock));
       drawUsa(clock);
       drawHotdogShadows();
       drawFistUnder();
@@ -5816,7 +5837,7 @@
         if (f.giant) { const gp = toScreen(display[i].x, display[i].y); giantGlitter(gp.x, gp.y, 50 * fighterScale()); }
       }
     } else {
-      drawScene(clock);
+      behind(() => drawScene(clock));
       drawUsa(clock);
       drawHotdogShadows();
       drawFistUnder();
@@ -5845,7 +5866,7 @@
 
     for (let i = effects.length - 1; i >= 0; i--) {
       const p = effects[i];
-      p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.life--;
+      for (let k = 0; k < steps; k++) { p.x += p.vx; p.y += p.vy; p.vy += 0.25; p.life--; }
       ctx.globalAlpha = Math.max(0, p.life / 24);
       ctx.fillStyle = p.color;
       FX.streak(ctx, p, 3);
@@ -5902,7 +5923,7 @@
   // scaled down to fit the platforms.
   const artDisplay = [{}, {}, {}, {}];
   window.BoxerArt = {
-    PALETTE, sound, send, show, listNames, isYou: (i, seat) => i === seat && !(onTv && onTv.shared()),
+    PALETTE, sound, send, show, listNames, isYou: (i, seat) => i === seat && !shared(),
     // opts.size: a Jemini giant; opts.theme: 'usa' or 'india' (the hats).
     drawBoxer(target, i, f, t, clock, x, y, scale, opts = {}) {
       const savedCtx = ctx;

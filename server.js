@@ -109,8 +109,8 @@ function sendState(room, msg) {
   for (const p of room.fighters) {
     if (!p || p.isBot || p.readyState !== p.OPEN) continue;
     p.send(data);
-    relay(p, data, true);
   }
+  if (tvs.size) stateToTvs(room, msg);
 }
 
 // ---- TVs ---------------------------------------------------------------------
@@ -128,26 +128,55 @@ function sendState(room, msg) {
 
 const SCREENS = new Set(['room', 'waiting', 'start']); // each one a new screen for the TV
 const TV_SEES = new Set(['adventureOver', 'leaderboard', 'playerLeft', 'opponentLeft', 'rematchRequested', 'rematchWaiting', 'paused']);
-const TV_BEHIND = 32 * 1024; // bytes waiting to go to a TV: more, and it misses some pictures to catch up
+// A TV says how many pictures of the game it has had ('got'). This many on the
+// way (a third of a second) and it misses some, so it can't fall further and
+// further behind what's being pressed.
+const TV_BEHIND = 10;
 const tvs = new Set();
 const tvKeys = new Map(); // key → the player's connection
 
-function relay(ws, data, skippable) {
+function relay(ws, data) {
+  for (const tv of tvs) if (tv.lead === ws && tv.readyState === tv.OPEN) tv.send(data);
+}
+
+/** A TV gets every other one (30 a second, as many as it draws), with what happened in the one between. */
+function stateToTvs(room, msg) {
   for (const tv of tvs) {
-    if (tv.lead !== ws || tv.readyState !== tv.OPEN) continue;
-    if (skippable && tv.bufferedAmount > TV_BEHIND) continue;
-    tv.send(data);
+    if (!tv.lead || tv.lead.room !== room || tv.readyState !== tv.OPEN) continue;
+    if (tv.video) {
+      // It's showing its phone's picture: just enough to know the score by.
+      tv.skipped = (tv.skipped || 0) + 1;
+      if (tv.skipped < 30 && !isOver(room)) continue;
+      tv.skipped = 0;
+      if (mayShow(tv, isOver(room))) tv.send(JSON.stringify({ t: 'state', s: msg.s, e: [] }));
+      continue;
+    }
+    tv.missed.push(...msg.e);
+    if (tv.missed.length > 60) tv.missed.splice(0, tv.missed.length - 60);
+    tv.skip = !tv.skip;
+    if ((tv.skip && !isOver(room)) || !mayShow(tv, isOver(room))) continue;
+    tv.send(JSON.stringify({ t: 'state', s: msg.s, e: tv.missed }));
+    tv.missed = [];
   }
+}
+
+function mayShow(tv, must) {
+  if (!must && tv.sent - tv.got >= TV_BEHIND) return false;
+  tv.sent++;
+  tv.sentAt[tv.sent % TV_BEHIND] = Date.now();
+  return true;
 }
 
 /** Puts a TV on the right screen, part way through a game or not. */
 function catchUp(tv) {
   const { lead } = tv;
   const room = lead && lead.room;
+  tv.missed = [];
   tv.home = !(room && lead.screen);
   if (tv.home) return send(tv, { t: 'home' });
   tv.send(lead.screen);
   if (!room.game || lead.seat === null) return;
+  mayShow(tv, true);
   send(tv, { t: 'state', s: simOf(room).snapshot(room.game), e: [] });
   if (adventure(room) && room.game.over) send(tv, { t: 'adventureOver', won: room.game.won });
   else if (room.paused) send(tv, { t: 'paused', on: true });
@@ -159,7 +188,11 @@ function settleTvs() {
   for (const tv of tvs) {
     const there = tv.watching.map((k) => tvKeys.get(k)).filter(Boolean);
     const lead = there.find((p) => p === tv.lead && p.screen) || there.find((p) => p.screen) || there[0] || null;
-    if (lead !== tv.lead) { tv.lead = lead; catchUp(tv); }
+    if (lead !== tv.lead) {
+      tv.lead = lead;
+      catchUp(tv);
+      if (lead) send(tv, { t: 'lead', key: lead.tvKey }); // whose picture to ask for
+    }
     else if (lead && lead.screen) tv.home = false;
     else if (!tv.home) catchUp(tv);
   }
@@ -421,7 +454,7 @@ function cleanName(raw) {
   return name || 'Boxer';
 }
 
-const PLAYING = new Set(['input', 'action', 'type', 'ping']); // many a second, and nobody moves room
+const PLAYING = new Set(['got', 'input', 'action', 'type', 'ping']); // many a second, and nobody moves room
 
 const handlers = {
   hello(ws, msg) {
@@ -606,11 +639,27 @@ const handlers = {
     }
     send(ws, { t: 'tvKey', key: ws.tvKey });
   },
+  /** A TV: how many pictures it has had, and now and then how it's doing, which its phone shows. */
+  got(ws, msg) {
+    const n = Math.floor(Number(msg.n));
+    if (!tvs.has(ws) || !(n > ws.got && n <= ws.sent)) return;
+    ws.got = n;
+    if (!ws.lead || !(msg.fps >= 0)) return;
+    const about = { fps: Math.round(msg.fps), size: Math.round(msg.size) || 0, lag: Date.now() - ws.sentAt[n % TV_BEHIND] };
+    for (const key of ws.watching) send(tvKeys.get(key), { t: 'tvPace', ...about });
+  },
+  /** A TV: whether it's showing its phone's picture, or drawing the game itself. */
+  video(ws, msg) {
+    if (!tvs.has(ws)) return;
+    ws.video = !!msg.on;
+    ws.missed = [];
+  },
   /** A TV: the keys of the phones casting to it. It hears which ones aren't here (yet). */
   watch(ws, msg) {
     leaveRoom(ws);
     ws.watching = (Array.isArray(msg.keys) ? msg.keys : []).slice(0, 8).map(String);
     ws.home = true;
+    if (!tvs.has(ws)) { ws.sent = 0; ws.got = 0; ws.sentAt = []; ws.missed = []; }
     tvs.add(ws);
     send(ws, { t: 'watching', missing: ws.watching.filter((k) => !tvKeys.has(k)) });
   },

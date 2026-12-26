@@ -136,6 +136,48 @@ test('when the TV goes, the phone gets its picture back; when the phone goes, th
   });
 });
 
+test('a TV that falls behind misses pictures instead of running late, and its phone hears how it is doing', async () => {
+  await withServer(async ({ phone, tv }) => {
+    const p = await phone();
+    const t = await tv(p);
+    let had = 0;
+    t.ws.on('message', (d) => { if (JSON.parse(d).t === 'state') had++; });
+    p.send({ t: 'adventure', solo: true });
+    await new Promise((r) => setTimeout(r, 700));
+    assert.strictEqual(had, 10, 'no more until it says it has had some');
+    t.send({ t: 'got', n: had, fps: 30, size: 65 });
+    const pace = await p.next('tvPace');
+    assert.strictEqual(pace.fps, 30);
+    assert.ok(pace.lag >= 0);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(had > 10);
+    t.send({ t: 'got', n: 1e9 }); // nonsense is ignored
+    await new Promise((r) => setTimeout(r, 500));
+    assert.strictEqual(had, 20);
+  });
+});
+
+test('a TV hears whose picture to ask for, and needs little from the server while it shows it', async () => {
+  await withServer(async ({ phone, tv }) => {
+    const p = await phone();
+    const t = await tv(p);
+    assert.strictEqual((await t.next('lead')).key, p.key);
+    let had = 0;
+    t.ws.on('message', (d) => {
+      if (JSON.parse(d).t === 'state') t.send({ t: 'got', n: ++had });
+    });
+    t.send({ t: 'video', on: true });
+    p.send({ t: 'adventure', solo: true });
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.ok(had >= 1 && had <= 5, `a couple a second, not ${had}`);
+    // The picture stopped coming: it's drawing the game itself again.
+    had = 0;
+    t.send({ t: 'video', on: false });
+    await new Promise((r) => setTimeout(r, 800));
+    assert.ok(had >= 10, `plenty to draw from, not ${had}`);
+  });
+});
+
 test('a TV only watches, and only with a key', async () => {
   await withServer(async ({ connect, phone, tv }) => {
     const stranger = await connect();

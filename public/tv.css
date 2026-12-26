@@ -15,6 +15,8 @@ body.tv { height: 100vh; min-height: 0; overflow: hidden; cursor: none; font-siz
 /* The picture. */
 .tv #fight.active, .tv #adventure.active { gap: 0; padding: 0; }
 .tv .stage { width: auto; max-width: none; }
+.tv .stage canvas { position: relative; background: none; }
+.tv .stage canvas.backdrop { position: absolute; top: 0; left: 0; background: #07090d; }
 .tv .stage canvas { width: auto; height: 97vh; max-width: 98vw; border-radius: 0; box-shadow: none; }
 .tv .result, .tv .notice { width: 90vh; padding: 4vh; border-radius: 2vh; }
 .tv .result { max-height: 92vh; overflow: hidden; }
@@ -45,3 +47,11 @@ body.tv { height: 100vh; min-height: 0; overflow: hidden; cursor: none; font-siz
   font: 400 11vh/1.2 var(--display); text-transform: uppercase;
 }
 #tv-paused[hidden] { display: none; }
+
+/* The phone's picture (tv.js), where the game's own canvas would be: under
+   every screen, and hidden by those that aren't the game. */
+#tv-video { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); height: 97vh; max-width: 98vw; background: #0c1017; }
+.tv.video #tv-video { display: block; }
+.tv.video .stage canvas { visibility: hidden; }
+.tv .screen { position: relative; z-index: 1; }
+.tv #tv-home, .tv #waiting { background: var(--bg); }
