@@ -205,7 +205,8 @@
 
   // Stills, smallest first. Only 15 a second: a TV says it's put one up before
   // its graphics chip has really shown it, and at 30 a second they queued there
-  // unseen on Kyle's (238 ms, and only 10 a second shown; at 15, 130 ms and 14).
+  // unseen on Kyle's, which shows about 8 a second in a real game. It also waits
+  // a little before saying so (SETTLE in tv.js), which is counted as late here.
   // So its word isn't enough to go any higher on.
   const STEPS = [
     { w: 480, h: 270, fps: 15 },
@@ -271,8 +272,8 @@
     const middle = Math.round(lags[lags.length >> 1]);
     pace(`stills, ${lags.length} fps · ${w}x${h} · ${middle} ms late, at worst ${Math.round(lags[lags.length - 1])} (phone ${Math.round(stills.encode)}, TV ${decode}, ${Math.round(stills.bytes / 1024)} KB)`);
     const enough = lags.length > STEPS[step].fps * 0.8;
-    stills.poor = !enough || middle > 110 ? stills.poor + 1 : 0;
-    stills.good = enough && middle < 70 ? stills.good + 1 : 0;
+    stills.poor = !enough || middle > 170 ? stills.poor + 1 : 0;
+    stills.good = enough && middle < 130 ? stills.good + 1 : 0;
     if (stills.poor >= 3 && step > 0) {
       highest = --step;
       stills.poor = 0;
