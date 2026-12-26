@@ -5145,8 +5145,9 @@
       return;
     }
     const s = snap;
-    const k = stopped ? 0 : 1 - Math.exp(-dt * 30);
-    if (!stopped) cam += (s.camX - cam) * (1 - Math.exp(-dt * 12));
+    const prompt = window.BoxerTv && window.BoxerTv.near(); // on a TV, every bit of delay counts
+    const k = stopped ? 0 : prompt ? 1 : 1 - Math.exp(-dt * 30);
+    if (!stopped) cam += (s.camX - cam) * (1 - Math.exp(-dt * (prompt ? 40 : 12)));
     const ticksSince = Math.min(2, ((now - snapAt) / 1000) * A.TICK_RATE);
 
     ctx.save();
@@ -5233,7 +5234,7 @@
     }
     ctx.globalAlpha = 1;
     ctx.restore();
-    if (!roomNow()) drawWeather(clock);
+    if (!roomNow() && !prompt) drawWeather(clock);
     if (s.stopped > 0) {
       // Edward: the clock has stopped.
       ctx.fillStyle = 'rgba(120,100,70,0.22)';
