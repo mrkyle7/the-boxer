@@ -263,7 +263,7 @@
       mine.stills = { heard: 0, up: 0, next: null, busy: false, at: performance.now() };
       if (pieces) {
         tiles = tiles || window.BoxerTvPieces.create(table, window.BoxerPieces.PAGE, window.BoxerPieces.PAGES);
-        if (!tiles) { say(to, { type: 'cannot' }); hangUp(); return; }
+        if (!tiles || !window.DecompressionStream) { say(to, { type: 'cannot' }); hangUp(); return; }
         // Its graphics chip can give up: the phone moves on to a way that doesn't need it.
         table.addEventListener('webglcontextlost', () => { if (pc === mine) { say(to, { type: 'cannot' }); hangUp(); } }, { once: true });
         mine.pieces = true;
@@ -357,10 +357,13 @@
     s.at = began;
     if (n <= s.heard) return;
     s.heard = n;
-    tiles.scene(data);
-    const took = Math.round(performance.now() - began);
-    show(true);
-    refresh(() => setTimeout(() => { if (channel.readyState === 'open') channel.send(`${n} ${took}`); }, window.BoxerTv.settle));
+    window.BoxerPieces.unpack(data).then((scene) => {
+      if (pc !== mine || n !== s.heard) return;
+      tiles.scene(scene);
+      const took = Math.round(performance.now() - began);
+      show(true);
+      refresh(() => setTimeout(() => { if (channel.readyState === 'open') channel.send(`${n} ${took}`); }, window.BoxerTv.settle));
+    }).catch(() => {}); // spoiled on the way: the next will do
   }
   function unpack(mine, channel) {
     const s = mine.stills;
@@ -486,7 +489,7 @@
   }
 
   window.BoxerTv = {
-    settle: 40, // ms between a scene of pieces being put up and asking for the next
+    settle: 20, // ms between a scene of pieces being put up and asking for the next
     pace,
     backdrop,
     /** Drawing straight from the phone's news: show things where they are, without easing them there. */

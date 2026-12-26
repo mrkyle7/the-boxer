@@ -284,8 +284,10 @@
     const data = pieces.finish(++stills.sent);
     stills.last = performance.now();
     stills.at.set(stills.sent, stills.last);
-    stills.bytes = data.byteLength;
-    try { stills.channel.send(data); } catch { /* no room: the next will do */ }
+    window.BoxerPieces.pack(data).then((small) => {
+      stills.bytes = small.byteLength;
+      stills.channel.send(small);
+    }).catch(() => { /* no room, or it's gone: the next will do */ });
   }
   function still(mine) {
     const { stills, ctx } = mine;
