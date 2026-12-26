@@ -276,6 +276,7 @@
     let wait = 0;
     let behind = 0; // from being drawn on the phone to being on the screen, in ms
     let soonest = Infinity;
+    let least = 0; // and how long that one waited here, which the others' waits are on top of
     let still = 0;
     let waits = 0;
     const seen = (now, about) => {
@@ -286,8 +287,8 @@
       else if (about.rtpTimestamp !== undefined) {
         // Not told when it was drawn: how much later than the promptest one, then.
         const late = about.expectedDisplayTime - about.rtpTimestamp / 90;
-        soonest = Math.min(soonest, late);
-        behind = Math.round(wait + late - soonest);
+        if (late < soonest) { soonest = late; least = wait; }
+        behind = Math.round(least + late - soonest);
       }
       video.requestVideoFrameCallback(seen);
     };
