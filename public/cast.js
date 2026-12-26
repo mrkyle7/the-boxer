@@ -11,7 +11,7 @@
   // the address https://boxer.cheetahmoongames.com/tv.html (see "Casting to a
   // TV" in CLAUDE.md). It isn't a secret. Empty: no Cast button, and nothing
   // of Google's is loaded.
-  const APP_ID = '';
+  const APP_ID = 'AD7CF32B';
   const CHANNEL = 'urn:x-cast:com.cheetahmoongames.boxer';
 
   const button = document.getElementById('castButton');
