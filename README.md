@@ -110,6 +110,10 @@ Friends can use the same TV: they join your room (the TV shows its code), press 
 
 The phone draws the game and sends it to the TV as live video over your Wi-Fi, as Chromecasts are too slow to draw it well themselves. If the video can't get through, the TV draws a lighter version itself. The small print on the phone says which it's doing, and how fast. iPhone browsers can't cast.
 
+## Two phones on the same WiFi
+
+In a private room of two, the phones connect straight to each other if they're on the same WiFi, and the room says so. The fight then runs on the host's phone, so presses don't go to the server and back. If the phones lose each other, the server carries the fight on.
+
 ## Run it
 
 ```sh

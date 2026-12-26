@@ -48,53 +48,25 @@
   // game a moment later and keeps the score ("Running ahead" in server.js).
   // The two agree because a game's all decided by its seed and the presses.
 
-  let ahead = null; // { g, news, sum, due, last, sent } while this phone's running the game
-  const CHECK_EVERY = 60; // ticks between checks that the two still agree
+  let ahead = null; // (ahead.js) while this phone's running the game
 
   /** Something pressed or let go: straight into the game, wherever that is. */
   function press(msg) {
-    if (!ahead) { art().send(msg); return; }
-    const { g } = ahead;
-    ahead.news.push([g.tick, msg]);
-    if (msg.t === 'input') A.setHeld(g, 0, msg);
-    else if (msg.t === 'action') A.pressAction(g, 0, msg.a);
-    else A.typeKey(g, 0, msg.k);
-  }
-  function tellServer() {
-    if (!ahead) return;
-    const { g, news, sum } = ahead;
-    if (g.tick === ahead.sent && !news.length) return;
-    art().send({ t: 'ran', to: g.tick, news, ...(sum ? { sum } : {}) });
-    ahead.sent = g.tick;
-    ahead.news = [];
-    ahead.sum = null;
-  }
-  function runAhead(now) {
-    const { g } = ahead;
-    const gone = Math.min(250, now - ahead.last) * A.TICK_RATE / 1000;
-    ahead.last = now;
-    if (g.over || !$('adv-menu').hidden || !$('adv-notice').hidden) return;
-    ahead.due += gone;
-    // One tick a picture on a 60 Hz screen, even if some come a hair early.
-    const ticks = Math.floor(ahead.due + 0.15);
-    if (ticks < 1) return;
-    ahead.due -= ticks;
-    for (let n = 0; n < ticks; n++) {
-      A.step(g);
-      if (g.tick % CHECK_EVERY === 0) ahead.sum = [g.tick, A.gist(g)];
-    }
-    const { events } = g;
-    g.events = [];
-    onState(A.snapshot(g), events);
-    if (ahead.news.length || g.over || g.tick - ahead.sent >= 4) tellServer();
+    if (ahead) ahead.press(msg);
+    else art().send(msg);
   }
 
   function start(msg) {
     levelOver = false;
     me = msg.you;
     names = msg.names;
-    ahead = msg.ahead && !window.BoxerTv
-      ? { g: A.createGame(names, msg.ahead), news: [], sum: null, due: 0, last: performance.now(), sent: 0 } : null;
+    ahead = msg.ahead && !window.BoxerTv ? window.BoxerAhead.create({
+      sim: A,
+      g: A.createGame(names, msg.ahead),
+      tell: (news) => art().send(news),
+      show: onState,
+      waiting: () => !$('adv-menu').hidden || !$('adv-notice').hidden,
+    }) : null;
     snap = null;
     cam = 0;
     pdisp.length = 0;
@@ -707,7 +679,7 @@
       : 'The others keep playing. Saving keeps your place at the start of this level.';
     $('adv-menu').hidden = false;
     for (const k of Object.keys(held)) if (held[k]) setHold(k, false);
-    tellServer();
+    if (ahead) ahead.catchUp();
     if (solo()) art().send({ t: 'pause', on: true });
     $('adv-menu-back').focus();
   }
@@ -725,7 +697,7 @@
   $('adv-menu-back').addEventListener('click', closeMenu);
   $('adv-menu-save').addEventListener('click', () => {
     $('adv-menu').hidden = true;
-    tellServer();
+    if (ahead) ahead.catchUp();
     ahead = null;
     art().send({ t: 'saveQuit' });
     showKeyboard(false);
@@ -763,7 +735,7 @@
 
   function toLobby() {
     showKeyboard(false);
-    tellServer();
+    if (ahead) ahead.catchUp();
     ahead = null;
     art().send({ t: 'leave' });
     snap = null;
@@ -5147,7 +5119,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!isActive()) return;
-    if (ahead) runAhead(now);
+    if (ahead) ahead.run(now);
     if (window.BoxerCast.showing() && !window.BoxerCast.streaming()) { // the TV has the picture
       effects.length = texts.length = bursts.length = 0;
       banner = null;

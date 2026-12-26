@@ -80,6 +80,8 @@
     ws.addEventListener('close', () => {
       if (onTv) { onTv.close(); setTimeout(connect, 2000); return; }
       TV.playing(false);
+      Peer.stop();
+      direct = null;
       const inFight = $('fight').classList.contains('active');
       const waiting = $('waiting').classList.contains('active');
       const AV = window.BoxerAdventureView;
@@ -124,11 +126,61 @@
   let lastPhase = null;
   let roomCode = '';
 
+  // A fight between two phones on the same Wi-Fi (peer.js): the host's phone
+  // runs it (ahead.js), and the other watches and presses over their link.
+  const Peer = window.BoxerPeer;
+  let direct = null; // { id, ahead, hear } during one
+  Peer.listen({
+    send: (msg) => send(msg),
+    hear(m) {
+      if (!direct || m.id !== direct.id) return;
+      if (direct.hear) direct.hear(m);
+      else if (m.press) direct.ahead.press(m.press, 1 - me);
+    },
+    changed() { $('room-direct').hidden = !Peer.up(); },
+  });
+  function startDirect(msg) {
+    direct = null;
+    if (!msg.direct || onTv) return;
+    const id = msg.direct.seed;
+    if (me !== 0) {
+      let begun = false;
+      direct = {
+        id,
+        hear: Peer.hearer(id, (s, events) => {
+          // Keys already down when it started: the other phone may not have been ready to hear.
+          if (!begun) press({ t: 'input', ...held });
+          begun = true;
+          onState(s, events);
+        }),
+      };
+      return;
+    }
+    const tellOther = Peer.teller(id);
+    const ahead = window.BoxerAhead.create({
+      sim: G,
+      g: G.createGame(names, msg.direct),
+      tell: (news) => send(news),
+      show(s, events) { onState(s, events); tellOther(s, events); },
+    });
+    direct = { id, ahead };
+  }
+  /** How long a press takes to get to the fight and back, for the corner of the picture. */
+  const delay = () => (direct ? `${Peer.trip() || 0} ms, same WiFi` : `${rtt} ms`);
+  /** Something pressed or let go in a fight: to wherever it's being run. */
+  function press(msg) {
+    if (!direct) send(msg);
+    else if (direct.ahead) direct.ahead.press(msg, me);
+    else Peer.press(direct.id, msg);
+  }
+
   function onMessage(msg) {
     if (onTv && onTv.message(msg)) return;
     if (msg.t === 'tvKey') { TV.watch(msg.key); return; }
     if (msg.t === 'onTv') { TV.playing(msg.on); return; }
     if (msg.t === 'tvPace') { TV.pace(msg); return; }
+    if (msg.t === 'pair') { Peer.pair(msg); return; }
+    if (msg.t === 'peer') { Peer.signal(msg); return; }
     // Adventure mode has its own screen (adventure-client.js).
     if (msg.t === 'start' && msg.mode === 'adventure') { snap = null; display = null; showKeyboard(false); }
     const AV = window.BoxerAdventureView;
@@ -170,14 +222,21 @@
         $('notice').hidden = true;
         $('rematch').disabled = false;
         $('rematch-note').textContent = '';
+        startDirect(msg);
         show('fight');
         // Keys already down only get sent when they change: say so now.
-        if (['left', 'right', 'up', 'down', 'block'].some((k) => held[k])) send({ t: 'input', ...held });
+        if (['left', 'right', 'up', 'down', 'block'].some((k) => held[k])) press({ t: 'input', ...held });
         history.replaceState(null, '', location.pathname);
         break;
       case 'state':
         // (One can still be on its way after you've left, even from an adventure.)
+        // (Fought between two phones, only how it ended comes from the server.)
+        if (direct && msg.s.phase !== 'matchEnd') break;
         if ($('fight').classList.contains('active') && msg.s.fighters) onState(msg.s, msg.e || []);
+        break;
+      case 'takeOver': // the two phones have lost each other, so it's the server's fight now
+        direct = null;
+        press({ t: 'input', ...held });
         break;
       case 'rematchRequested':
         $('rematch-note').textContent = msg.waitingFor && msg.waitingFor.length > 1
@@ -192,6 +251,7 @@
         else $('rematch-note').textContent = `${msg.name} left the ring.`;
         break;
       case 'opponentLeft':
+        direct = null;
         showNotice(names.length > 2
           ? 'Everyone else has left the ring.'
           : `${msg.name || names[1 - me] || 'Your opponent'} left the ring.`);
@@ -1332,7 +1392,7 @@
   function setHold(key, value) {
     if (held[key] === value) return;
     held[key] = value;
-    send({ t: 'input', ...held });
+    press({ t: 'input', ...held });
     syncTouch();
   }
 
@@ -1353,7 +1413,7 @@
    */
   function checkCheat(e) {
     if (e.repeat || !/^[a-z]$/i.test(e.key)) return false;
-    send({ t: 'type', k: e.key.toLowerCase() });
+    press({ t: 'type', k: e.key.toLowerCase() });
     typed.push({ key: e.key.toLowerCase(), aim: held.aim });
     if (typed.length > CODE_MAX) typed.shift();
     const word = typed.map((k) => k.key).join('');
@@ -1382,12 +1442,12 @@
     if (KEY_AIM[e.code]) { setHold('aim', KEY_AIM[e.code]); e.preventDefault(); }
     if (KEY_ACT[e.code]) {
       e.preventDefault();
-      if (!e.repeat) send({ t: 'action', a: KEY_ACT[e.code] });
+      if (!e.repeat) press({ t: 'action', a: KEY_ACT[e.code] });
     }
     // Space: jump (one on one: over a car, say).
     if (e.code === 'Space') {
       e.preventDefault();
-      if (!e.repeat && (mode !== 'ring' || scenery !== 'ring')) send({ t: 'action', a: 'jump' });
+      if (!e.repeat && (mode !== 'ring' || scenery !== 'ring')) press({ t: 'action', a: 'jump' });
     }
   });
   window.addEventListener('keyup', (e) => {
@@ -1409,7 +1469,7 @@
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         sound.unlock();
-        send({ t: 'type', k });
+        press({ t: 'type', k });
         b.classList.add('hit');
         setTimeout(() => b.classList.remove('hit'), 120);
       });
@@ -1445,7 +1505,7 @@
       if (aim) { setHold('aim', aim); return; }
       btn.classList.add('on');
       if (hold) setHold(hold, true);
-      if (act) send({ t: 'action', a: act });
+      if (act) press({ t: 'action', a: act });
     });
     const release = () => {
       if (aim) return;
@@ -1568,6 +1628,7 @@
   });
   const toLobby = () => {
     showKeyboard(false);
+    direct = null;
     send({ t: 'leave' });
     snap = null;
     $('result').hidden = true;
@@ -3496,8 +3557,8 @@
     if (rtt !== null) {
       ctx.textAlign = 'right';
       ctx.font = '600 12px Barlow, sans-serif';
-      ctx.fillStyle = rtt > 150 ? '#ff9a3c' : 'rgba(255,255,255,0.4)';
-      ctx.fillText(`${rtt} ms${sound.muted ? ' · muted' : ''}`, W - 12, H - 12);
+      ctx.fillStyle = !direct && rtt > 150 ? '#ff9a3c' : 'rgba(255,255,255,0.4)';
+      ctx.fillText(`${delay()}${sound.muted ? ' · muted' : ''}`, W - 12, H - 12);
     }
   }
 
@@ -3557,8 +3618,8 @@
     if (rtt !== null) {
       ctx.textAlign = 'right';
       ctx.font = '600 12px Barlow, sans-serif';
-      ctx.fillStyle = rtt > 150 ? '#ff9a3c' : 'rgba(255,255,255,0.4)';
-      ctx.fillText(`${rtt} ms${sound.muted ? ' · muted' : ''}`, W - 12, H - 44);
+      ctx.fillStyle = !direct && rtt > 150 ? '#ff9a3c' : 'rgba(255,255,255,0.4)';
+      ctx.fillText(`${delay()}${sound.muted ? ' · muted' : ''}`, W - 12, H - 44);
     }
 
     // Marker over the local fighter
@@ -5720,6 +5781,7 @@
   const rank = (f) => (f.state === 'ko' ? 0 : f.state === 'attack' ? 2 : 1);
 
   function frame(now) {
+    if (direct && direct.ahead) direct.ahead.run(now);
     // While a heavy blow holds the picture, it's drawn from the news of that moment.
     const live = snap;
     const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.mode === stopSnap.mode && snap.fighters.length === stopSnap.fighters.length;

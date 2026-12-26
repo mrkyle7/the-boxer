@@ -588,6 +588,25 @@
    * A match between two to four fighters, named in order. Options:
    * fists: true for the giant fist; random: a 0..1 function (tests).
    */
+  /** Random numbers all decided by the seed, so that two copies of a fight can agree. */
+  function seeded(seed) {
+    const random = () => {
+      random.seed = (random.seed + 0x6D2B79F5) | 0;
+      let t = random.seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    random.seed = seed | 0;
+    return random;
+  }
+
+  /** The gist of a fight, to tell whether two copies of it still agree. */
+  function gist(game) {
+    return [game.tick, game.random.seed, game.phase, game.round,
+      ...game.fighters.map((f) => `${Math.round(f.x)},${Math.round(f.y || 0)},${Math.round(f.hp)},${f.state}`)].join('|');
+  }
+
   function createGame(names, options = {}) {
     const count = Math.max(2, Math.min(MAX_FIGHTERS, (names && names.length) || 2));
     const game = {
@@ -605,7 +624,7 @@
       fists: !!options.fists,
       // Ledges to stand on, for a one on one in an adventure setting.
       platforms: options.venue && options.venue !== 'ring' ? PLATFORMS : [],
-      random: options.random || Math.random,
+      random: options.random || (options.seed === undefined ? Math.random : seeded(options.seed)),
       // Ticks until the next shadow, and the shadow when there is one.
       fist: { next: 0, warn: null },
       bolts: [], // Priya's freeze rays in flight
@@ -2514,7 +2533,7 @@
     MAX_FIGHTERS, RING_MIN, RING_MAX, HIT_ARC, GUARD_ARC, LUNA_SPEED, LUNA_REACH,
     FIST_MIN_TICKS, FIST_MAX_TICKS, FIST_WARN_TICKS, FIST_DAMAGE, FIST_RADIUS,
     PLATFORMS, STAGE_MIN, STAGE_MAX, GRAVITY, JUMP_V, JUMP_PEAK, HIT_Z, supportAt,
-    createGame, step, setHeld, pressAction, snapshot, movePhase, removeFighter, isLuna,
+    createGame, step, setHeld, pressAction, snapshot, gist, movePhase, removeFighter, isLuna,
     cheat, typeKey, airborne, untouchable, FLIP_CODE, CODES,
     DANCE_PULL_TO, CLOUD_SPEED, CLOUD_HIT_RADIUS, POISON_DAMAGE, POISON_EVERY, WATER_TICKS, WATER_START_TICKS, SWIM_TICKS, TELEPORT_GAP, GRANDPA_TICKS, GRANDPA_SPEED, CHARGE_SPEED, CHARGE_MAX_TICKS, CHARGE_KICK_AT, DADDY_TICKS, DADDY_SPEED, RUGBY_SMASH_AT, RUGBY_REACH, RUGBY_DAMAGE, DRAGON_TICKS, FIRE_COOL, BURN_TICKS, BURN_DAMAGE, MOUSTACHE_KO, MOUSTACHE_NAP, NAP_TICKS, JUGGLE_TICKS, PIES, PIE_EVERY, CLOWN_TICKS, PIE_SPEED, PIE_DAMAGE, PIE_FACE_TICKS, PIE_FLAVOURS, SUPER_ROUNDS, PIANO_TICKS, HONEY_SPEED, HONEY_RANGE, STICKY_TICKS, STICKY_SPEED, MUMMY_TICKS, MUMMY_RADIUS, CUDDLE_STEAL, CUDDLE_TICKS, CORNER_ZONE, CORNER_CLOSE, CLINCH_BLOCKS, CLINCH_WINDOW, ESCAPE_COOLDOWN, LEAPFROG_LAND, SWORD_TICKS, SWORD_DAMAGE, SWORD_REACH, CHESS_TICKS, CHESS, PIECES, PAWN_PROMOTES, VAMPIRE_TICKS, VAMPIRE_DAMAGE, LION_TICKS, LION_DAMAGE, USA_TICKS, HOTDOG_FIRST, HOTDOG_LAST, HOTDOG_FALL_TICKS, HOTDOG_CATCH_RADIUS, HOTDOG_HEAL, HOTDOG_REACH_AT, HOTDOG_JUMP_REACH_AT, PAUSE_TICKS, SPIKY_TICKS, SPIKY_KEEP, RAY_SPEED, RAY_FREEZE_TICKS, SHREE_TICKS, SHREE_DROP_TICKS, SHAAN_TICKS, SHAAN_DAMAGE, CAR_DAMAGE, CAR_SPEED, CAR_REV_TICKS, JUMP_CROUCH, FIST_HITSTUN, SURPRISES, BANANA_TICKS, ZAP_DAMAGE, BANANA_DAMAGE, FREEZE_TICKS, ZOOM_TICKS, SNACK_HEAL, JEMINI_TICKS, JEMINI_DAMAGE, KYLE_TICKS, KYLE_STUCK_DAMAGE, LUNA_SPELL_GAP, FLIP_CROUCH, FLIP_MAX_TRAVEL, FIST_KYLE_ODDS,
   };
