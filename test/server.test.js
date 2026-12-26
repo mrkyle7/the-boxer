@@ -10,6 +10,8 @@ const path = require('path');
 const { createScores } = require('../scores.js');
 const { createSaves } = require('../saves.js');
 
+const VERSION = require('../package.json').version;
+
 // Stands in for auth.js: the cookie "userjwt=<name>" is that player signed in.
 const fakeAuth = {
   player: async (req) => {
@@ -195,9 +197,9 @@ test('signed-in players fight under their account name, guests under the one the
 test('/api/me says who is signed in', async () => {
   await withServer(async (port) => {
     const me = await (await fetch(`http://127.0.0.1:${port}/api/me`, { headers: { cookie: 'userjwt=Ann' } })).json();
-    assert.deepStrictEqual(me, { signedIn: true, name: 'Ann' });
+    assert.deepStrictEqual(me, { signedIn: true, name: 'Ann', version: VERSION });
     const guest = await (await fetch(`http://127.0.0.1:${port}/api/me`)).json();
-    assert.deepStrictEqual(guest, { signedIn: false, loginUrl: 'https://cheetahmoongames.com/login' });
+    assert.deepStrictEqual(guest, { signedIn: false, loginUrl: 'https://cheetahmoongames.com/login', version: VERSION });
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "the-boxer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Two boxers fight live over the internet.",
   "main": "server.js",
   "scripts": {
@@ -17,6 +17,7 @@
   },
   "homepage": "https://github.com/mrkyle7/the-boxer#readme",
   "dependencies": {
+    "web-push": "^3.6.7",
     "ws": "^8.22.0"
   },
   "engines": {

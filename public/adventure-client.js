@@ -624,7 +624,15 @@
       $('leaderboard-note').hidden = boardPlayers !== 'total';
       loadBoard();
     }));
-    loadBoard();
+    // From a notification: open at the board it was about.
+    const linked = new URLSearchParams(location.search).get('board');
+    const tab = [...document.querySelectorAll('[data-board]')].find((b) => b.dataset.board === linked);
+    if (tab) {
+      history.replaceState(null, '', location.pathname);
+      $('leaderboard').open = true;
+      tab.click();
+      $('leaderboard').scrollIntoView();
+    } else loadBoard();
   }
 
   function showNotice(text) {

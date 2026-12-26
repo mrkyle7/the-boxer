@@ -7,9 +7,13 @@ const { WebSocketServer } = require('ws');
 const Game = require('./public/game.js');
 const Adventure = require('./public/adventure.js');
 const { createScores } = require('./scores.js');
+const { createPush, filesIn } = require('./push.js');
+const { createGcs } = require('./gcs.js');
 const { createSaves, playerKey } = require('./saves.js');
 const { createAuth } = require('./auth');
 const Bot = require('./bot');
+
+const VERSION = require('./package.json').version; // shown small in the footer
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -72,10 +76,12 @@ function serveStatic(req, res) {
 const MAX_PLAYERS = Game.MAX_FIGHTERS;
 // Where a fight happens: the plain ring, or one of the adventure's settings
 // (with its platforms and scenery). Only the look changes, not the fighting.
+const HOME = 'https://boxer.cheetahmoongames.com/';
 const VENUES = ['ring', 'meadow', 'forest', 'snow', 'volcano'];
 const cleanVenue = (v) => (VENUES.includes(v) ? v : 'ring');
 const rooms = new Map();
 let scores = null; // the adventure leaderboard (scores.js), set up by createServer
+let push = null; // notifications (push.js), set up by createServer
 let saves = null; // saved adventures (saves.js), set up by createServer
 let quickQueue = null; // a room waiting for a random opponent
 
@@ -204,8 +210,9 @@ function recordScore(room) {
   if (!scores || !g) return;
   // One entry per player: their own score, on the board for games this size.
   const players = g.players.length;
-  const entries = g.players.map((p) => ({
+  const entries = g.players.map((p, i) => ({
     name: p.name,
+    account: room.fighters[i] && room.fighters[i].account && room.fighters[i].account.id,
     score: p.stats.score,
     players,
     with: g.players.filter((q) => q !== p).map((q) => q.name),
@@ -214,9 +221,17 @@ function recordScore(room) {
     won: !!g.won,
   }));
   const fighters = room.fighters.slice();
-  countPoints(room).then(() => scores.add(entries)).then(({ ranks, top }) => {
+  countPoints(room).then(() => scores.add(entries)).then(({ ranks, top, lost }) => {
     // Each player hears where they came (their seat is their entry).
     fighters.forEach((p, i) => { if (p) send(p, { t: 'leaderboard', rank: ranks[i] || 0, top, players }); });
+    // And anyone who lost a top place to them, even with the game closed.
+    const best = entries.reduce((a, b) => (b.score > a.score ? b : a));
+    return Promise.all(lost.map(({ account, place }) => push.tell(account, {
+      title: `${best.name} knocked you off your spot!`,
+      body: `They scored ${best.score.toLocaleString('en-GB')} and took your number ${place} place on the ${players > 1 ? `${players}-player` : 'solo'} adventure leaderboard.`,
+      url: `/?board=${players}`,
+      tag: 'the-boxer',
+    })));
   }, (err) => console.error('Leaderboard:', err.message));
 }
 
@@ -515,8 +530,8 @@ async function serveMe(auth, req, res) {
   const player = await auth.player(req);
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(player
-    ? { signedIn: true, name: cleanName(player.name) }
-    : { signedIn: false, loginUrl: auth.loginUrl() }));
+    ? { signedIn: true, name: cleanName(player.name), version: VERSION }
+    : { signedIn: false, loginUrl: auth.loginUrl(), version: VERSION }));
 }
 
 /** The leaderboard, for anyone to see. */
@@ -530,8 +545,23 @@ async function serveLeaderboard(req, res) {
   res.end(JSON.stringify({ players, scores: top }));
 }
 
-function createServer({ auth = createAuth(), scores: board = createScores(), saves: store = createSaves() } = {}) {
+/** Where notifications are kept: the scores' bucket, or memory without one. */
+function pushFiles({ bucket = process.env.SCORES_BUCKET } = {}) {
+  if (!bucket) {
+    const files = new Map();
+    return { read: async (name) => files.get(name) || null, update: async (name, change) => {
+      const next = change(files.get(name) || null);
+      if (next !== undefined) files.set(name, next);
+      return files.get(name) || null;
+    } };
+  }
+  const gcs = createGcs(bucket);
+  return filesIn({ read: async (name) => (await gcs.get(name)) || { data: null, generation: 0 }, write: gcs.put });
+}
+
+function createServer({ auth = createAuth(), scores: board = createScores(), saves: store = createSaves(), push: alerts = createPush({ files: pushFiles() }) } = {}) {
   scores = board;
+  push = alerts;
   saves = store;
   const server = http.createServer((req, res) => {
     const route = req.url.split('?')[0]; // (not new URL: it throws on some addresses, '//' say)
@@ -541,6 +571,10 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
     }
     if (route === '/api/leaderboard') {
       serveLeaderboard(req, res).catch(() => res.writeHead(500).end());
+      return;
+    }
+    if (route === '/api/looking' || route.startsWith('/api/notifications')) {
+      push.serve(req, res, route, auth, HOME).then((done) => { if (!done) res.writeHead(404).end(); }).catch(() => res.destroy());
       return;
     }
     serveStatic(req, res);
@@ -600,7 +634,10 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
 }
 
 if (require.main === module) {
-  createServer().listen(PORT, () => {
+  const alerts = createPush({ files: pushFiles() });
+  // Now, not at the first notification, so a problem shows up straight away.
+  alerts.loadKeys().catch((err) => console.error(`push: no keys: ${err.message}`));
+  createServer({ push: alerts }).listen(PORT, () => {
     console.log(`The Boxer is up on http://localhost:${PORT} (leaderboard: ${scores.where})`);
   });
 }

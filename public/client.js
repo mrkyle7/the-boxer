@@ -1451,6 +1451,7 @@
 
   // Signed in to Cheetah Moon: fight under that name. Otherwise offer to.
   fetch('/api/me').then((r) => r.json()).then((me) => {
+    if (me.version) document.getElementById('version').textContent = `v${me.version}`;
     const account = $('account');
     account.textContent = '';
     if (me.signedIn) {
@@ -1459,6 +1460,8 @@
       const b = document.createElement('strong');
       b.textContent = me.name;
       account.append('Fighting as ', b);
+      window.LeaderAlerts.start();
+      window.LeaderAlerts.button($('beaten'));
     } else {
       const a = document.createElement('a');
       a.href = `${me.loginUrl}?next=${encodeURIComponent(location.href)}`;

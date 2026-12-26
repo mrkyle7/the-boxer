@@ -12,3 +12,11 @@ Keep both as the game changes.
 ## The Cheetah Moon
 
 - **The Cheetah Moon in its logo.** `public/icon.svg`, the PNGs made from it and the home page card always show the Cheetah Moon: a gold moon with a cheetah's dark spots, in a `<g class="cheetah-moon">`. `test/server.test.js` checks the icon; never loosen or delete that test. See "The Cheetah Moon" in ADDING_A_GAME.md.
+
+## Version number
+
+- **A version number in the footer.** The game's version is `version` in `package.json`, shown small beside the "Buy me a coffee" badge (`/api/me` sends it). Bump it with every change that goes to `main`: the minor number for something new (1.1.0), the last for a fix (1.0.1). `test/version.test.js` checks the page shows it; keep that test. See "Version number" in ADDING_A_GAME.md.
+
+## Leaderboard notifications
+
+Kyle asked for these (`push.js`, `public/alerts.js`, the end of `public/sw.js`): players who turned on "Tell me if I'm beaten" on the leaderboard, and aren't looking at the game, get a notification when somebody passes them out of one of the top three places on a score board (not Total points). `add` in `scores.js` says who that is; it counts players ahead, not lines, since a player can be on a board more than once. Entries keep the player's account id for this: `shown()` takes it off, and it must never reach a page. Scores saved before this have no account, so nobody is told about those.
