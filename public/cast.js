@@ -1,14 +1,16 @@
 // Playing on a TV: the phone's side of Google Cast. The phone stays in the
 // game and becomes its controller. It gives the TV (tv.html, tv.js) a key that
 // lets it watch this phone's game (see "TVs" in server.js), and sends it the
-// picture and the sound as live video, straight across the Wi-Fi (WebRTC):
-// Chromecasts are good at showing pictures and very slow at drawing. If it
-// can't get through, the TV draws the game itself.
+// picture and the sound straight across the Wi-Fi (WebRTC): as live video, or
+// for a Chromecast that's slow at that, as ready-made pieces and where they go
+// (pieces.js), like an old games console. If it can't get through, the TV
+// draws the game itself.
 //
 // Over Cast:  phone → TV  { type: 'watch', key }, { type: 'offer', sdp }, { type: 'ice', candidate }
 //             TV → phone  { type: 'want', shared } (send your picture), { type: 'stop' },
 //                         { type: 'answer', sdp }, { type: 'ice', candidate },
 //                         { type: 'video', on } (it's showing, or not),
+//                         { type: 'cannot' } (it has no graphics chip for the pieces),
 //                         { type: 'doing', fps, w, h, behind, ms, decode, missed, by } (once a second)
 //
 // Works in Chrome on Android and computers. iPhone browsers can't cast.
@@ -61,9 +63,10 @@
   // video with its processor, not a chip, and one that can't keep up doesn't
   // miss pictures: it shows them later and later (three seconds, on Kyle's). And
   // even when it does keep up, Kyle found it a second behind. So a TV
-  // with no chip for it gets stills as soon as it says so: each picture sent
-  // whole, as a JPEG, and put up the moment it comes, with nothing in between to
-  // hold it back. Last of all, the TV's sent the game itself, tick by tick, and
+  // with no chip for it gets ready-made pieces as soon as it says so: its
+  // graphics chip keeps the pictures, and it's only sent what goes where
+  // (pieces.js). If it can't do that, stills: each picture sent whole, as a
+  // JPEG, and put up the moment it comes. Last of all, the TV's sent the game itself, tick by tick, and
   // draws it, which took Kyle's 180 ms a picture, however small.
   // Otherwise it starts small, goes down when it's late, starting afresh to be
   // rid of what's piled up, and goes up only with time to spare. What a TV's best at
@@ -73,10 +76,11 @@
     { w: 640, h: 360, fps: 60, bits: 2500 },
     { w: 640, h: 360, fps: 30, bits: 1500 },
     { w: 480, h: 270, fps: 30, bits: 900 },
+    { pieces: true },
     { stills: true },
     { draw: true },
   ];
-  const STILLS = 4;
+  const PIECES = 4;
   const FIRST = 2;
   const LATE = 300; // ms from the phone to the screen that's too long
   let kind = FIRST;
@@ -86,7 +90,7 @@
   let easy = 0; // and that it has, with time to spare
   let reports = 0; // since this kind started
 
-  const memory = () => `boxer-tv4-${session ? session.getCastDevice().friendlyName : ''}`;
+  const memory = () => `boxer-tv5-${session ? session.getCastDevice().friendlyName : ''}`;
   function remember() {
     if (chosen) return; // only for this go: one picked to try it must not stick
     try { localStorage.setItem(memory(), JSON.stringify({ kind, best })); } catch { /* never mind */ }
@@ -110,6 +114,8 @@
   let streaming = false; // the TV's showing it
   let shared = false; // with other players looking at the same TV
   let paintedAt = 0;
+  let drawing = false; // a scene of pieces has been started
+  let begun = 0;
 
   function stopVideo() {
     streaming = false;
@@ -126,8 +132,8 @@
   async function startVideo() {
     stopVideo();
     if (!window.RTCPeerConnection || !HTMLCanvasElement.prototype.captureStream) return;
-    if (KINDS[kind].draw || (KINDS[kind].stills && !(window.OffscreenCanvas && window.Worker))) { startNews(); return; }
-    if (KINDS[kind].stills) { startStills(); return; }
+    if (KINDS[kind].draw || (!KINDS[kind].w && !window.BoxerPieces.can())) { startNews(); return; }
+    if (!KINDS[kind].w) { startStills(!!KINDS[kind].pieces); return; }
     const picture = document.createElement('canvas');
     picture.width = KINDS[kind].w;
     picture.height = KINDS[kind].h;
@@ -176,7 +182,7 @@
     pc.onconnectionstatechange = () => { if (link === mine && pc.connectionState === 'failed') stopVideo(); };
     try {
       await pc.setLocalDescription(await pc.createOffer());
-      if (link === mine) tell({ type: 'offer', sdp: pc.localDescription.sdp, draw: !!mine.news, stills: !!mine.stills });
+      if (link === mine) tell({ type: 'offer', sdp: pc.localDescription.sdp, draw: !!mine.news, stills: !!mine.stills, pieces: !!mine.pieces });
     } catch { if (link === mine) stopVideo(); }
   }
 
@@ -216,15 +222,37 @@
   let step = 1;
   let highest = STEPS.length - 1; // it couldn't keep up with bigger than this
 
-  /** Each picture sent whole, over a channel that never waits for one that's lost. */
-  function startStills() {
+  // The size a scene of ready-made pieces is made at, of 1000 x 560. More of it
+  // costs the TV little: it's covering its own screen that does.
+  const SCALE = 0.96;
+
+  /**
+   * Each picture sent whole, over a channel that never waits for one that's
+   * lost. As a JPEG, or as a scene of ready-made pieces, whose tiles go over
+   * another channel that never loses one.
+   */
+  function startStills(inPieces) {
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     const channel = pc.createDataChannel('stills', { ordered: false, maxRetransmits: 0 });
     const canvas = new OffscreenCanvas(STEPS[step].w, STEPS[step].h);
     const worker = new Worker('stills.js');
     const stills = { worker, channel, sent: 0, drawn: 0, at: new Map(), last: 0, due: 0, lags: [], bytes: 0, encode: 0, since: performance.now(), poor: 0, good: 0 };
-    const mine = link = { pc, ctx: canvas.getContext('2d', { alpha: false }), sound: null, timer: 0, early: [], stills };
+    const mine = link = { pc, ctx: canvas.getContext('2d', { alpha: false }), sound: null, timer: 0, early: [], stills, pieces: null };
+    if (inPieces) {
+      const tiles = pc.createDataChannel('tiles');
+      const early = [];
+      tiles.onopen = () => early.splice(0).forEach((d) => tiles.send(d));
+      stills.tiles = (d) => { if (tiles.readyState === 'open') tiles.send(d); else early.push(d); };
+      mine.pieces = window.BoxerPieces.create((tile, picture) => {
+        const p = picture.transferToImageBitmap();
+        worker.postMessage({ tile: { page: tile.page, x: tile.x, y: tile.y }, picture: p }, [p]);
+      });
+    }
     worker.onmessage = (e) => {
+      if (e.data.tile) {
+        if (link === mine && pc.connectionState !== 'closed') stills.tiles(e.data.tile);
+        return;
+      }
       const { n, data } = e.data;
       if (link !== mine || channel.readyState !== 'open') return;
       stills.encode = performance.now() - (stills.at.get(n) || performance.now());
@@ -235,6 +263,12 @@
     // Something to show between games, as for the video.
     mine.timer = setInterval(() => {
       if (performance.now() - paintedAt < 400) return;
+      if (mine.pieces) {
+        if (!roomForStill(stills)) return;
+        mine.pieces.start(16, 9);
+        sendScene(mine);
+        return;
+      }
       mine.ctx.fillStyle = '#0c1017';
       mine.ctx.fillRect(0, 0, mine.ctx.canvas.width, mine.ctx.canvas.height);
       still(mine);
@@ -244,7 +278,14 @@
   }
   /** Is there any point in another picture yet? Never more than one waits behind the one going up. */
   function roomForStill({ channel, sent, drawn, last }) {
-    return channel.readyState === 'open' && (sent - drawn < 2 || performance.now() - last > 150);
+    return channel.readyState === 'open' && (sent - drawn < (link.pieces ? 1 : 2) || performance.now() - last > 150);
+  }
+  function sendScene({ stills, pieces }) {
+    const data = pieces.finish(++stills.sent);
+    stills.last = performance.now();
+    stills.at.set(stills.sent, stills.last);
+    stills.bytes = data.byteLength;
+    try { stills.channel.send(data); } catch { /* no room: the next will do */ }
   }
   function still(mine) {
     const { stills, ctx } = mine;
@@ -270,7 +311,8 @@
     const { w, h } = STEPS[step];
     if (long > 2000 || !lags.length || now - paintedAt > 200) return; // between games
     const middle = Math.round(lags[lags.length >> 1]);
-    pace(`stills, ${lags.length} fps · ${w}x${h} · ${middle} ms late, at worst ${Math.round(lags[lags.length - 1])} (phone ${Math.round(stills.encode)}, TV ${decode}, ${Math.round(stills.bytes / 1024)} KB)`);
+    pace(`${link.pieces ? 'pieces' : 'stills'}, ${lags.length} fps · ${link.pieces ? `${Math.round(1000 * SCALE)}x${Math.round(560 * SCALE)}` : `${w}x${h}`} · ${middle} ms late, at worst ${Math.round(lags[lags.length - 1])} (phone ${Math.round(stills.encode)}, TV ${decode}, ${Math.round(stills.bytes / 1024)} KB)`);
+    if (link.pieces) return;
     const enough = lags.length > STEPS[step].fps * 0.8;
     stills.poor = !enough || middle > 170 ? stills.poor + 1 : 0;
     stills.good = enough && middle < 130 ? stills.good + 1 : 0;
@@ -324,8 +366,8 @@
     const slow = !tv.by || /ffmpeg|vpx|dav1d|libgav1|openh264/i.test(tv.by); // no chip for it, as far as is known
     pace(`${tv.fps}/${sent} fps · ${tv.w}x${tv.h} · ${lag} ms late (phone ${encode}, decoding ${tv.decode}, TV ${tv.ms}) · ${tv.missed} missed · ${tv.by || '?'}${tv.chrome ? ` ${tv.chrome}` : ''}`);
     if (performance.now() - paintedAt > 200 || ++reports < 4) return; // between games, or only just started
-    if (!chosen && tv.by && slow && window.OffscreenCanvas && window.Worker) {
-      best = STILLS;
+    if (!chosen && tv.by && slow && window.BoxerPieces.can()) {
+      best = PIECES;
       change(best);
       return;
     }
@@ -352,6 +394,7 @@
       shared = !!m.shared;
       if (m.again || !link) startVideo();
     } else if (m.type === 'stop') stopVideo();
+    else if (m.type === 'cannot') { if (link && kind < KINDS.length - 1) change(kind + 1); }
     else if (!link) return;
     else if (m.type === 'doing') report(m).catch(() => {});
     else if (m.type === 'answer') answered(link, m.sdp);
@@ -387,6 +430,7 @@
   let beating = null;
   function blot(x) {
     const { width, height } = x.canvas;
+    x.setTransform(1, 0, 0, 1, 0, 0);
     x.fillStyle = '#fff';
     x.beginPath();
     x.arc(width / 2, height / 2, height * 0.3, 0, Math.PI * 2);
@@ -462,13 +506,40 @@
     /** Whether the TV's showing this phone's own drawing of the game (so it must be drawn, though not here). */
     streaming: () => showing && streaming,
     shared: () => showing && streaming && shared,
+    /** What the game's to be drawn with, if it's for ready-made pieces. */
+    pen: () => (showing && streaming && link && link.pieces ? link.pieces.pen : null),
+    scale: SCALE,
+    /** Whether the TV wants another picture yet. */
+    ready() {
+      if (!showing || !streaming || !link || !link.pieces) return true;
+      const now = performance.now();
+      if (now < link.stills.due - 4 || !roomForStill(link.stills)) { paintedAt = now; return false; }
+      link.stills.due = Math.max(link.stills.due + 1000 / 15, now);
+      return true;
+    },
+    /** Starts a picture (w x h), and gives what to draw it with; null for the canvas as usual. */
+    begin(w, h) {
+      if (!window.BoxerCast.pen()) return null;
+      drawing = true;
+      begun = performance.now();
+      link.pieces.start(Math.round(w * SCALE), Math.round(h * SCALE));
+      return link.pieces.pen;
+    },
     /** Each picture of the game, once drawn. */
     picture(canvas) {
       if (!link || !link.ctx) return;
       const now = performance.now();
       paintedAt = now;
       if (link.stills) {
-        const { stills, ctx } = link;
+        const { stills, ctx, pieces } = link;
+        if (pieces) {
+          if (!drawing) return;
+          drawing = false;
+          if (now < flashUntil) blot(pieces.pen);
+          stills.encode = now - begun;
+          sendScene(link);
+          return;
+        }
         if (now < stills.due - 4 || !roomForStill(stills)) return;
         stills.due = Math.max(stills.due + 1000 / STEPS[step].fps, now);
         ctx.drawImage(canvas, 0, 0, ctx.canvas.width, ctx.canvas.height);

@@ -193,6 +193,9 @@
   const board = document.createElement('canvas');
   board.id = 'tv-still';
   const chalk = board.getContext('bitmaprenderer');
+  const table = document.createElement('canvas'); // for ready-made pieces (tv-pieces.js)
+  table.id = 'tv-pieces';
+  let tiles = null;
   const speaker = new Audio();
   speaker.autoplay = true;
 
@@ -201,6 +204,7 @@
     showing = on;
     document.body.classList.toggle('video', on);
     document.body.classList.toggle('stills', on && !!pc && !!pc.stills);
+    document.body.classList.toggle('pieces', on && !!pc && !!pc.pieces);
     if (send) send({ t: 'video', on });
     if (from) say(from, { type: 'video', on });
   }
@@ -229,7 +233,7 @@
     setTimeout(() => { if (from && !pc) say(from, { type: 'want', shared: keys.size > 1, again: true }); }, 3000);
   }
 
-  function answer(sdp, draw, stills) {
+  function answer(sdp, draw, stills, pieces) {
     hangUp();
     const to = from;
     const mine = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -257,8 +261,17 @@
       .catch(() => { if (pc === mine) failed(); });
     if (stills) {
       mine.stills = { heard: 0, up: 0, next: null, busy: false, at: performance.now() };
+      if (pieces) {
+        tiles = tiles || window.BoxerTvPieces.create(table, window.BoxerPieces.PAGE, window.BoxerPieces.PAGES);
+        if (!tiles) { say(to, { type: 'cannot' }); hangUp(); return; }
+        // Its graphics chip can give up: the phone moves on to a way that doesn't need it.
+        table.addEventListener('webglcontextlost', () => { if (pc === mine) { say(to, { type: 'cannot' }); hangUp(); } }, { once: true });
+        mine.pieces = true;
+      }
       mine.ondatachannel = (e) => {
         e.channel.binaryType = 'arraybuffer';
+        if (e.channel.label === 'tiles') { e.channel.onmessage = (m) => { if (pc === mine) tiles.tile(m.data); }; return; }
+        if (pieces) { e.channel.onmessage = (m) => { if (pc === mine) sceneArrived(mine, e.channel, m.data); }; return; }
         e.channel.onmessage = (m) => { if (pc === mine) arrived(mine, e.channel, m.data); };
       };
       // There are a few a second even between games.
@@ -335,6 +348,19 @@
     s.heard = n;
     s.next = [n, data];
     if (!s.busy) unpack(mine, channel);
+  }
+  /** A scene of ready-made pieces: straight to the graphics chip. */
+  function sceneArrived(mine, channel, data) {
+    const s = mine.stills;
+    const n = new DataView(data).getUint32(0, true);
+    const began = performance.now();
+    s.at = began;
+    if (n <= s.heard) return;
+    s.heard = n;
+    tiles.scene(data);
+    const took = Math.round(performance.now() - began);
+    show(true);
+    refresh(() => setTimeout(() => { if (channel.readyState === 'open') channel.send(`${n} ${took}`); }, window.BoxerTv.settle));
   }
   function unpack(mine, channel) {
     const s = mine.stills;
@@ -460,6 +486,7 @@
   }
 
   window.BoxerTv = {
+    settle: 40, // ms between a scene of pieces being put up and asking for the next
     pace,
     backdrop,
     /** Drawing straight from the phone's news: show things where they are, without easing them there. */
@@ -509,6 +536,7 @@
     app.prepend($('tv-home'));
     app.prepend(video);
     app.prepend(board);
+    app.prepend(table);
     document.body.prepend(app);
     // Its own scripts, in order (not the site's, like break.js).
     page.querySelectorAll('body script[src]').forEach((s) => {
@@ -533,7 +561,7 @@
       keys.set(event.senderId, m.key);
       watch();
     } else if (event.senderId !== from) return;
-    else if (m.type === 'offer') answer(m.sdp, m.draw, m.stills);
+    else if (m.type === 'offer') answer(m.sdp, m.draw, m.stills, m.pieces);
     else if (m.type === 'ice' && pc) {
       if (pc.early) pc.early.push(m.candidate);
       else pc.addIceCandidate(m.candidate).catch(() => {});

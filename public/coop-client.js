@@ -12,7 +12,8 @@
   const TAU = Math.PI * 2;
 
   window.BoxerCoopArt = function (tools) {
-    const { ctx, ellipse, roundRect, star, announce, floatText, sparks, dust, play, shake } = tools;
+    let { ctx } = tools;
+    const { ellipse, roundRect, star, announce, floatText, sparks, dust, play, shake } = tools;
 
     function box(x, y, w, h, r, color) {
       ctx.fillStyle = color;
@@ -457,6 +458,8 @@
     /** A new level: nothing eases over from the last one. */
     function reset() { for (const k of Object.keys(eased)) delete eased[k]; }
 
-    return { draw, hud, event, reset };
+    return {
+      /** What to draw on from now on. */
+      use(c) { ctx = c; }, draw, hud, event, reset };
   };
 })();

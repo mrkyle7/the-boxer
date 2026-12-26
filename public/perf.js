@@ -94,7 +94,7 @@
     /** Whether frames are coming late: anything that can wait should. */
     behind: () => pace > 20,
     /** Whether there's time to spare for the finer lighting. */
-    fine: () => fine && level === 0,
+    fine: () => fine && level === 0 && !(root.BoxerCast && root.BoxerCast.pen()), // (not in ready-made pieces)
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BoxerPerf = root.BoxerTv ? root.BoxerTv.pace : api; // a TV has its own way (tv.js)
