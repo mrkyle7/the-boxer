@@ -1459,6 +1459,8 @@
       const b = document.createElement('strong');
       b.textContent = me.name;
       account.append('Fighting as ', b);
+      window.LeaderAlerts.start();
+      window.LeaderAlerts.button($('beaten'));
     } else {
       const a = document.createElement('a');
       a.href = `${me.loginUrl}?next=${encodeURIComponent(location.href)}`;

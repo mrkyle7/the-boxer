@@ -20,7 +20,10 @@
 //   const scores = createScores();
 //   await scores.top(10, players)             // [{ name, score, players, with, ... }]
 //   await scores.add([{ name: 'Ann', score, players: 2, with: ['Bob'] }, ...])
-//                                             // -> { ranks, top } (rank 0 = didn't make it)
+//                                             // -> { ranks, top, lost } (rank 0 = didn't make it)
+//
+// An entry can also say whose it is (`account`, a signed-in player's id), so
+// they can be told when they lose a top place. It's never given out by `top`.
 //
 // Beside the boards, every player's total: all the points they've ever gained,
 // however each game ended. It's kept the same way, in a file of its own
@@ -35,6 +38,7 @@ const path = require('path');
 const { createGcs } = require('./gcs.js');
 
 const KEEP = 100; // how many scores each board holds (one board per size of team)
+const TELL = 3; // losing one of the top places on a board is worth a notification
 const CACHE_MS = 15 * 1000; // how long a read from the bucket is trusted
 
 /** Best first; equal scores, whoever got there first. */
@@ -56,6 +60,7 @@ function cleanEntry(e) {
     level: Math.max(1, Math.floor(Number(e.level) || 1)), // the level they got to
     from: Math.max(1, Math.floor(Number(e.from) || 1)), // the level they started on
     won: !!e.won,
+    ...(e.account ? { account: String(e.account) } : {}), // never sent to a page: see shown()
     at: e.at || new Date().toISOString(),
   };
 }
@@ -79,6 +84,25 @@ function insert(list, entries) {
   next = sortScores(next);
   const ranks = entries.map((entry) => next.filter((e) => boardOf(e) === boardOf(entry)).indexOf(entry) + 1);
   return { list: next, ranks };
+}
+
+/** An entry as anyone may see it: not whose account it is. */
+const shown = ({ account, ...e }) => e;
+
+/**
+ * Each signed-in player's best place on one board, and how many players are
+ * ahead of it: { account: { place, ahead } }. The two differ because a player
+ * can be on a board more than once.
+ */
+function places(list, board) {
+  const best = {};
+  const players = new Set();
+  list.filter((e) => !teamScore(e) && boardOf(e) === board).forEach((e, k) => {
+    if (e.account && !(e.account in best)) best[e.account] = { place: k + 1, ahead: players.size };
+    // Guests go by name; everyone who didn't type one is somebody different.
+    players.add(e.account || (e.name.toLowerCase() === NO_NAME ? `guest ${k}` : `guest ${e.name}`));
+  });
+  return best;
 }
 
 /** The name everyone who doesn't type one gets: not one player, so it has no total. */
@@ -184,26 +208,34 @@ function createScores({
     where: bucket ? `gs://${bucket}/${object}` : file,
     /** The best n on the board for games of `players` players (1: on your own). */
     async top(n = 10, players = 1) {
-      return asList(await store.read()).filter((e) => !teamScore(e) && boardOf(e) === players).slice(0, n);
+      return asList(await store.read()).filter((e) => !teamScore(e) && boardOf(e) === players).slice(0, n).map(shown);
     },
     /**
      * Saves a game's scores: one entry per player (all on the same board).
-     * Nothing scored, nothing saved. Says where each came, and that board's top n.
+     * Nothing scored, nothing saved. Says where each came, that board's top n,
+     * and who else lost a top place to them: [{ account, place }], the place they had.
      */
     async add(raw, n = 10) {
       const entries = (Array.isArray(raw) ? raw : [raw]).map(cleanEntry);
       const board = entries.length ? boardOf(entries[0]) : 1;
       const scoring = entries.filter((e) => e.score > 0);
       let saved = [];
+      let lost = [];
       if (scoring.length) {
         await store.update((value) => {
           const out = insert(asList(value), scoring);
           saved = out.ranks;
+          const before = places(asList(value), board);
+          const after = places(out.list, board);
+          lost = Object.entries(before)
+            .filter(([account, was]) => was.place <= TELL && !(after[account] && after[account].ahead <= was.ahead)
+              && !entries.some((e) => e.account === account))
+            .map(([account, was]) => ({ account, place: was.place }));
           return out.list;
         });
       }
       const ranks = entries.map((e) => { const k = scoring.indexOf(e); return k >= 0 ? saved[k] : 0; });
-      return { ranks, top: await this.top(n, board) };
+      return { ranks, top: await this.top(n, board), lost };
     },
     /** The n players with the most points from all their games: [{ name, score }]. */
     async topTotals(n = 10) {

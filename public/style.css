@@ -391,6 +391,8 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .adv-rank { font-weight: 700; color: var(--gold); margin: 0 0 4px; }
 #adv-board { margin: 0 0 12px; max-width: 360px; margin-inline: auto; text-align: left; }
 
+.beaten { margin-top: 12px; }
+
 /* Adventure: the menu (pause, save & quit) and carrying on from a save. */
 .adv-menu-btn {
   position: absolute; top: 14%; right: 1.2%;

@@ -174,3 +174,18 @@ test('total points in a bucket: two servers saving at once lose nothing', async 
   assert.deepStrictEqual(await other.topTotals(), [{ name: 'Ann', score: 120 }, { name: 'Old', score: 5 }]);
   assert.deepStrictEqual((await other.top()).map((e) => e.name), ['Old'], 'the board is untouched');
 });
+
+test('says who lost a top-three place on that board, and never gives out accounts', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boxer-lost-'));
+  const { createScores } = require('../scores.js');
+  const scores = createScores({ bucket: '', file: path.join(dir, 'board.json') });
+  const add = async (name, score, players = 1) => (await scores.add([{ name, account: `id-${name}`, score, players }])).lost;
+  for (const [n, s] of [['a', 900], ['b', 800], ['c', 700], ['d', 600]]) assert.deepStrictEqual(await add(n, s), []);
+  assert.deepStrictEqual(await add('e', 5000, 2), [], 'another board');
+  assert.deepStrictEqual(await add('d', 850), [{ account: 'id-b', place: 2 }, { account: 'id-c', place: 3 }]);
+  assert.deepStrictEqual(await add('a', 950), [], 'somebody already ahead beating their own score passes nobody');
+  assert.deepStrictEqual((await scores.add([{ name: 'Guest', score: 9999 }])).lost.map((l) => l.account), ['id-a', 'id-d']);
+  assert.doesNotMatch(JSON.stringify([await scores.top(10), await scores.add([{ name: 'f', account: 'id-f', score: 1 }]).then((r) => r.top)]), /id-/);
+  fs.rmSync(dir, { recursive: true });
+});

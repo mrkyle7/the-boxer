@@ -27,3 +27,27 @@ self.addEventListener('fetch', (event) => {
     return (await cache.match('/offline.html')) || Response.error();
   }));
 });
+
+// A notification from the server (push.js): { title, body, url, tag }.
+self.addEventListener('push', (event) => {
+  let message = {};
+  try { message = event.data.json(); } catch { /* show the plain one */ }
+  event.waitUntil(self.registration.showNotification(message.title || 'The Boxer', {
+    body: message.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: message.tag || 'the-boxer',
+    renotify: true,
+    data: { url: message.url || '/' },
+  }));
+});
+
+// Opens what it's about, unless the game's already open: that could be in the
+// middle of a game, so just bring it to the front.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    .then((windows) => (windows.length ? windows[0].focus() : self.clients.openWindow(url.href))));
+});
