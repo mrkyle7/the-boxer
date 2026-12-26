@@ -42,15 +42,13 @@
 
   // ---- Running ahead -------------------------------------------------------
   //
-  // On your own with the game on a TV, there's no waiting for the server
-  // before a press shows (the TV's video takes long enough): the game runs
-  // here, and what was pressed when goes to the server, which plays the same
-  // game a moment later and keeps the score ("Running ahead" in server.js).
-  // The two agree because a game's all decided by its seed and the presses.
+  // Alone with the game on a TV, or with friends on the same Wi-Fi, the game's
+  // run on a phone and not the server, so there's no waiting for a press to
+  // get there and back (peer.js, ahead.js).
 
-  let ahead = null; // (ahead.js) while this phone's running the game
+  let ahead = null; // while it is
 
-  /** Something pressed or let go: straight into the game, wherever that is. */
+  /** Something pressed or let go: to wherever the game is. */
   function press(msg) {
     if (ahead) ahead.press(msg);
     else art().send(msg);
@@ -60,13 +58,9 @@
     levelOver = false;
     me = msg.you;
     names = msg.names;
-    ahead = msg.ahead && !window.BoxerTv ? window.BoxerAhead.create({
-      sim: A,
-      g: A.createGame(names, msg.ahead),
-      tell: (news) => art().send(news),
-      show: onState,
-      waiting: () => !$('adv-menu').hidden || !$('adv-notice').hidden,
-    }) : null;
+    ahead = window.BoxerPeer.play({
+      sim: A, msg, show: onState, held, waiting: () => !$('adv-notice').hidden || (!$('adv-menu').hidden && solo()),
+    });
     snap = null;
     cam = 0;
     pdisp.length = 0;
@@ -770,18 +764,20 @@
     }
     if (!isActive()) return false;
     switch (msg.t) {
-      case 'state': if (!ahead) onState(msg.s, msg.e || []); return true;
-      case 'takeOver': // the two games don't agree, so the server's it is
+      case 'state': if (!ahead || msg.last) onState(msg.s, msg.e || []); return true;
+      case 'takeOver': // the phones have lost each other, so it's the server's game now
         ahead = null;
         press({ t: 'input', ...held });
         return true;
       case 'adventureOver': levelOver = true; $('adv-menu').hidden = true; setTimeout(() => showResult(msg.won), 400); return true;
       case 'leaderboard': setTimeout(() => showRank(msg), 500); return true;
       case 'playerLeft':
+        if (ahead && msg.seat !== undefined) ahead.gone(msg.seat);
         if (snap && $('adv-result').hidden) announce(`${msg.name} left`, 'The rest play on', '#ffffff', 90);
         else $('adv-note').textContent = `${msg.name} left.`;
         return true;
       case 'opponentLeft':
+        ahead = null;
         showNotice('Everyone else has left.');
         return true;
       case 'rematchRequested':

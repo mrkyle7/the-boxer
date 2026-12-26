@@ -12,7 +12,7 @@ const { createPush, filesIn } = require('./push.js');
 const { createGcs } = require('./gcs.js');
 const { createSaves, playerKey } = require('./saves.js');
 const { createAuth } = require('./auth');
-const Bot = require('./bot');
+const Bot = require('./public/bot.js');
 
 const VERSION = require('./package.json').version; // shown small in the footer
 
@@ -66,7 +66,7 @@ function serveStatic(req, res) {
 // Quick matches pair two strangers and start at once. Private rooms hold two
 // to four: friends join with the code or link, and whoever made the room
 // starts the fight. Three or four fight in the ring seen from above (see
-// public/game.js). Bots (bot.js) can fill corners: one straight from the
+// public/game.js). Bots (public/bot.js) can fill corners: one straight from the
 // lobby for a fight against the computer, or added by the host of a room.
 // A bot takes a seat like anyone else, but has no connection.
 //
@@ -251,7 +251,7 @@ const minPlayers = (room) => (adventure(room) ? 1 : 2);
 
 /** Tells everyone in a private room who's there, before the fight. */
 function sendRoom(room) {
-  settlePair(room);
+  settleGroup(room);
   const names = room.players.map((p) => p.name);
   const bots = room.players.map((p) => (p.isBot ? p.level : null));
   const host = room.players.indexOf(hostOf(room));
@@ -272,11 +272,11 @@ function startAdventure(room) {
   room.counted = [resume ? resume.counted || 0 : 0];
   const options = { level: room.level, versus: room.versus, resume, seed: Math.floor(Math.random() * 2 ** 31) };
   room.game = Adventure.createGame(names, options);
-  room.ahead = room.mayRunAhead && names.length === 1 ? newRun() : null;
   room.rematch = new Set();
+  room.fighters.forEach((p, i) => { p.seat = i; });
+  const ahead = startRun(room, options);
   room.fighters.forEach((p, i) => {
-    p.seat = i;
-    send(p, { t: 'start', you: i, names, code: room.code, mode: 'adventure', ...(room.ahead ? { ahead: options } : {}) });
+    send(p, { t: 'start', you: i, names, code: room.code, mode: 'adventure', ...ahead(p) });
   });
   stopLoop(room);
   let n = 0;
@@ -299,18 +299,37 @@ function adventureOver(room) {
 
 // ---- Running ahead ------------------------------------------------------------
 //
-// Waiting for a press to get here and back is too slow on top of the video's
-// delay, casting on your own; and it's needless in a fight between two phones
-// on the same Wi-Fi ("Two phones", below). So a phone runs the game itself from
-// the same seed (public/ahead.js) and says how far it's got and what was pressed
-// at which tick ('ran'). This plays the same
-// game along behind, so the score's still this one's, and no faster than real
-// time. If the two ever disagree, or a fight's phone goes quiet, the phones are
-// told to go by this one.
+// A press takes a while to get here and back. That's too slow on top of a TV's
+// delay when playing alone, and needless when friends are on the same Wi-Fi
+// ("Phones together", below). So then a phone runs the game itself from the
+// same seed (public/ahead.js), the host's if there are several, and says how far
+// it's got and what was pressed at which tick ('ran'). This plays the same game
+// along behind, so the score's still this one's, and no faster than real time.
+// If the two ever disagree, or the phone running it for others goes quiet,
+// they're all told to go by this one ('takeOver').
 
 const AHEAD_MOST = 600; // ticks a phone can be ahead after a hiccup in its connection
-const QUIET_MOST = 120; // ticks without news of a fight before it's taken over
-const newRun = () => ({ news: [], sums: [], to: 0, may: 30, quiet: 0 });
+const QUIET_MOST = 120; // ticks without news before it's taken over
+
+/**
+ * Decides whether a phone runs the game that's just been made. Gives what each
+ * player's 'start' says about it.
+ */
+function startRun(room, options) {
+  settleGroup(room);
+  const people = humans(room);
+  room.ahead = null;
+  const alone = people.length === 1;
+  if (!(alone ? room.mayRunAhead : room.direct)) return () => ({});
+  const by = people[0].seat;
+  room.ahead = { by, news: [], sums: [], to: 0, may: 30, quiet: 0 };
+  const full = { ...options, lead: by };
+  if (alone) return () => ({ ahead: full });
+  full.ids = room.fighters.map((p) => p.pid || null);
+  return (p) => ({ direct: p.seat === by ? full : { seed: options.seed, lead: by } });
+}
+
+const removeFrom = (room, seat) => (adventure(room) ? Adventure.removePlayer : Game.removeFighter)(room.game, seat);
 
 function followAlong(room) {
   const { ahead: run, game: g } = room;
@@ -324,7 +343,9 @@ function followAlong(room) {
       if (msg.t === 'input') sim.setHeld(g, seat, msg);
       else if (msg.t === 'action') sim.pressAction(g, seat, msg.a);
       else if (msg.t === 'type') sim.typeKey(g, seat, msg.k);
+      else if (msg.t === 'gone' && !room.fighters[seat]) removeFrom(room, seat);
     }
+    if (!adventure(room)) botsTick(room);
     sim.step(g);
     while (run.sums.length && run.sums[0][0] < g.tick) run.sums.shift();
     if (run.sums.length && run.sums[0][0] === g.tick) agree = run.sums.shift()[1] === sim.gist(g);
@@ -334,43 +355,54 @@ function followAlong(room) {
     g.events = [];
   }
   if (!agree) console.error('Running ahead: the phone and the server disagreed at tick', g.tick);
-  const lost = !adventure(room) && ++run.quiet > QUIET_MOST; // (an adventure's only paused)
+  run.quiet++;
   if (isOver(room)) {
-    if (adventure(room)) { adventureOver(room); return; }
-    // In case the last of it didn't get to the other phone.
-    for (const p of room.fighters) send(p, { t: 'state', s: sim.snapshot(g), e: [] });
-    stopLoop(room);
-  } else if (!agree || lost) takeOver(room);
+    // In case the last of it didn't get to the other phones.
+    for (const p of room.fighters) send(p, { t: 'state', s: sim.snapshot(g), e: [], last: true });
+    if (adventure(room)) adventureOver(room);
+    else stopLoop(room);
+  } else if (!agree || (run.quiet > QUIET_MOST && humans(room).length > 1)) takeOver(room); // (alone, it's only paused)
 }
 
 function takeOver(room) {
   room.ahead = null;
+  room.fighters.forEach((p, seat) => { if (!p) removeFrom(room, seat); });
   for (const p of room.fighters) send(p, { t: 'takeOver' });
 }
 
-// ---- Two phones -----------------------------------------------------------------
-//
-// When a private room has just two people in it, their phones are introduced
-// ('pair', and 'peer' messages passed from one to the other), and connect
-// straight to each other if they're on the same Wi-Fi (public/peer.js). The
-// host's phone says when that's worked ('direct'). Their fights then run on the
-// host's phone, with this following along.
-
-function settlePair(room) {
-  const [a, b] = room.players;
-  const wanted = room.kind === 'fight' && !room.isPublic && room.players.length === 2 && !a.isBot && !b.isBot;
-  const was = room.pair;
-  if (wanted && was && was[0] === a && was[1] === b) return;
-  if (!wanted && !was) return;
-  room.pair = wanted ? [a, b] : null;
-  room.direct = false;
-  if (was) for (const p of was) if (!wanted || !room.pair.includes(p)) send(p, { t: 'pair', off: true });
-  if (wanted) room.pair.forEach((p, i) => send(p, { t: 'pair', lead: i === 0 }));
+/** Somebody's left a game that carries on without them. */
+function goneFrom(room, seat, name) {
+  if (room.ahead && room.ahead.by === seat) takeOver(room);
+  // The phone running it says at which tick they went.
+  if (!room.ahead) removeFrom(room, seat);
+  for (const p of room.fighters) send(p, { t: 'playerLeft', name, seat });
 }
-/** The other phone of a pair. */
-function otherOf(ws) {
-  const pair = ws.room && ws.room.pair;
-  return pair && pair.includes(ws) ? pair[1 - pair.indexOf(ws)] : null;
+
+// ---- Phones together --------------------------------------------------------------
+//
+// In a private room, everyone else's phone is introduced to the host's ('pair',
+// and 'peer' messages passed between them), and they connect straight to each
+// other if they're on the same Wi-Fi (public/peer.js). The host's phone says when
+// they all have ('direct'). Their games then run on the host's phone, with this
+// following along. (Not quick matches: those are strangers.)
+
+function settleGroup(room, people = room.isPublic ? [] : humans(room)) {
+  const now = people.length > 1 ? people.slice() : [];
+  const was = room.group || [];
+  if (now.length === was.length && now.every((p, i) => p === was[i])) return;
+  room.group = now;
+  const newHost = now[0] !== was[0];
+  if (newHost || now.some((p) => !was.includes(p))) setDirect(room, false, was);
+  for (const p of was) if (!now.includes(p)) send(p, { t: 'pair', off: true, to: [] });
+  now.forEach((p, i) => {
+    if (i === 0) send(p, { t: 'pair', lead: true, to: now.slice(1).map((q) => q.pid) });
+    else if (newHost || !was.includes(p)) send(p, { t: 'pair', lead: false, to: [now[0].pid] });
+  });
+}
+function setDirect(room, on, people = room.group || []) {
+  if (!!room.direct === on) return;
+  room.direct = on;
+  for (const p of people) send(p, { t: 'direct', on });
 }
 
 /**
@@ -426,31 +458,36 @@ function startMatch(room) {
   if (adventure(room)) return startAdventure(room);
   room.fighters = room.players.slice(0, MAX_PLAYERS);
   const names = room.fighters.map((p) => p.name);
-  const options = { fists: true, venue: room.venue, seed: Math.floor(Math.random() * 2 ** 31) };
+  const options = { fists: true, venue: room.venue, seed: Math.floor(Math.random() * 2 ** 31), bots: room.fighters.map((p) => (p.isBot ? p.level : null)) };
   room.game = Game.createGame(names, options);
-  settlePair(room);
-  room.ahead = room.direct ? newRun() : null;
   room.rematch = new Set();
   room.paused = false;
   // Only one person against bots: they can pause (nobody else is kept waiting).
   const pausable = humans(room).length === 1;
   room.fighters.forEach((p, i) => {
     p.seat = i;
-    if (p.isBot) p.bot = Bot.createBot(p.level); // fresh for each match
-    send(p, { t: 'start', you: i, names, code: room.code, mode: room.game.mode, venue: room.venue, pausable, ...(room.ahead ? { direct: options } : {}) });
+    if (p.isBot) p.bot = Bot.createBot(p.level, room.game.random); // fresh for each match
+  });
+  const ahead = startRun(room, options);
+  room.fighters.forEach((p, i) => {
+    send(p, { t: 'start', you: i, names, code: room.code, mode: room.game.mode, venue: room.venue, pausable, ...ahead(p) });
   });
   stopLoop(room);
   let n = 0;
   room.loop = setInterval(() => {
     if (room.ahead) { followAlong(room); return; }
     if (room.paused) return; // on your own against bots, paused
-    room.fighters.forEach((p, i) => { if (p && p.isBot) Bot.botTick(room.game, i, p.bot); });
+    botsTick(room);
     Game.step(room.game);
     if (++n % FIGHT_BROADCAST_EVERY !== 0) return;
     sendState(room, { t: 'state', s: Game.snapshot(room.game), e: room.game.events });
     room.game.events = [];
     if (room.game.phase === 'matchEnd') stopLoop(room);
   }, 1000 / Game.TICK_RATE);
+}
+
+function botsTick(room) {
+  room.fighters.forEach((p, i) => { if (p && p.isBot) Bot.botTick(room.game, i, p.bot); });
 }
 
 function stopLoop(room) {
@@ -460,6 +497,7 @@ function stopLoop(room) {
 
 function closeRoom(room) {
   stopLoop(room);
+  settleGroup(room, []);
   if (quickQueue === room) quickQueue = null;
   rooms.delete(room.code);
 }
@@ -484,17 +522,13 @@ function leaveRoom(ws) {
     room.resume = null;
   }
   room.players = room.players.filter((p) => p !== ws);
-  if (room.pair && room.pair.includes(ws)) {
-    for (const p of room.pair) send(p, { t: 'pair', off: true });
-    room.pair = null;
-    room.direct = false;
-  }
   const seat = room.fighters.indexOf(ws);
   if (seat !== -1) {
     if (adventure(room)) countPoints(room, seat);
     room.fighters[seat] = null;
   }
   room.rematch.delete(ws);
+  settleGroup(room);
   const others = room.players;
 
   // Nobody left but bots: the room goes.
@@ -506,13 +540,11 @@ function leaveRoom(ws) {
     const left = room.fighters.filter(Boolean);
     if (adventure(room) && left.length >= 1) {
       // The rest carry on without them.
-      Adventure.removePlayer(room.game, seat);
-      left.forEach((p) => send(p, { t: 'playerLeft', name: ws.name }));
+      goneFrom(room, seat, ws.name);
       return;
     }
     if (room.game.mode === 'ring' && left.length >= 2) {
-      Game.removeFighter(room.game, seat);
-      left.forEach((p) => send(p, { t: 'playerLeft', name: ws.name }));
+      goneFrom(room, seat, ws.name);
       return;
     }
     others.forEach((p) => { send(p, { t: 'opponentLeft', name: ws.name }); p.room = null; });
@@ -577,10 +609,11 @@ const handlers = {
     addPlayer(room, ws);
     sendRoom(room);
   },
-  start(ws) {
+  start(ws, msg) {
     const room = ws.room;
     if (!room || room.isPublic || room.game || hostOf(room) !== ws) return;
     if (room.players.length < minPlayers(room)) return send(ws, { t: 'error', msg: 'You need at least one opponent.' });
+    room.mayRunAhead = !!msg.ahead;
     startMatch(room);
   },
   /** A fight against the computer, straight from the lobby. */
@@ -590,6 +623,7 @@ const handlers = {
     room.venue = cleanVenue(msg.venue);
     addPlayer(room, ws);
     room.players.push(makeBot(room, msg.level));
+    room.mayRunAhead = !!msg.ahead;
     startMatch(room);
   },
   /** An adventure: on your own (solo), a room for friends to join, or one for rivals (versus). */
@@ -709,27 +743,34 @@ const handlers = {
     if (!ws.room || !ws.room.game || ws.room.ahead || typeof ws.seat !== 'number') return;
     simOf(ws.room).typeKey(ws.room.game, ws.seat, msg.k);
   },
-  /** For the other phone in a room of two, so they can connect. */
+  /** From the host's phone to another in the room, or back, so they can connect. */
   peer(ws, msg) {
-    const other = otherOf(ws);
-    if (other) send(other, { t: 'peer', sdp: msg.sdp, candidate: msg.candidate });
+    const group = (ws.room && ws.room.group) || [];
+    const to = group.find((p) => p.pid === msg.to);
+    if (!to || to === ws || (to !== group[0] && ws !== group[0]) || !group.includes(ws)) return;
+    send(to, { t: 'peer', from: ws.pid, sdp: msg.sdp, candidate: msg.candidate });
   },
-  /** The two are connected (the host's phone says so), or have lost each other (either may). */
+  /** Everyone's connected (the host's phone says so, and to whom), or somebody's been lost (anyone may). */
   direct(ws, msg) {
     const { room } = ws;
-    if (!otherOf(ws)) return;
-    if (msg.on && ws !== room.pair[0]) return;
-    room.direct = !!msg.on;
-    if (!msg.on && room.ahead && fighting(room)) takeOver(room);
+    const group = (room && room.group) || [];
+    if (!group.includes(ws)) return;
+    if (!msg.on) {
+      setDirect(room, false);
+      if (room.ahead && fighting(room)) takeOver(room);
+      return;
+    }
+    const others = group.slice(1);
+    if (ws === group[0] && Array.isArray(msg.with) && msg.with.length === others.length && others.every((p) => msg.with.includes(p.pid))) setDirect(room, true);
   },
   /** A phone running ahead: the tick it's got to, and what was pressed on the way. */
   ran(ws, msg) {
     const run = ws.room && ws.room.ahead;
-    if (!run || ws.seat !== 0) return;
+    if (!run || ws.seat !== run.by) return;
     run.quiet = 0;
     const { tick } = ws.room.game;
     for (const one of Array.isArray(msg.news) ? msg.news.slice(0, 200) : []) {
-      if (Array.isArray(one) && Number.isInteger(one[0]) && one[1] && run.news.length < 2000) run.news.push([one[0], one[1], one[2] === 1 && !adventure(ws.room) ? 1 : 0]);
+      if (Array.isArray(one) && Number.isInteger(one[0]) && one[1] && run.news.length < 2000) run.news.push([one[0], one[1], ws.room.fighters.length > one[2] && one[2] >= 0 ? Math.floor(one[2]) : run.by]);
     }
     if (Array.isArray(msg.sum) && msg.sum[0] > tick && run.sums.length < 100) run.sums.push(msg.sum);
     if (Number.isInteger(msg.to) && msg.to > run.to) run.to = Math.min(msg.to, tick + 10 * AHEAD_MOST);
@@ -840,10 +881,12 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
     }
     serveStatic(req, res);
   });
+  let connections = 0;
   const wss = new WebSocketServer({ server, maxPayload: 4096 });
 
   wss.on('connection', (ws, req) => {
     ws.name = 'Boxer';
+    ws.pid = ++connections; // what the others in a room call this phone (public/peer.js)
     ws.account = null;
     ws.room = null;
     ws.screen = null; // the last whole screen they were sent, for a TV

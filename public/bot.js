@@ -1,13 +1,15 @@
-'use strict';
-
 // Computer fighters. A bot plays through the same controls as a person
 // (Game.setHeld, Game.pressAction, Game.typeKey), deciding what to do every
 // few ticks. The levels differ in how quickly they react, how often they
 // read and block what's coming, how keen they are to attack, and how often
 // they type a cheat code (a letter at a time, so you can see it going in and
-// hit them to stop it).
+// hit them to stop it). The server runs them, or the phone that's running the
+// fight (ahead.js).
 
-const Game = require('./public/game.js');
+(function (root) {
+'use strict';
+
+const Game = typeof module !== 'undefined' && module.exports ? require('./game.js') : root.BoxerGame;
 
 const LEVELS = {
   easy: {
@@ -222,4 +224,7 @@ function botTick(game, i, bot) {
   }
 }
 
-module.exports = { LEVELS, CODE_POOL, createBot, botTick };
+const api = { LEVELS, CODE_POOL, createBot, botTick };
+if (typeof module !== 'undefined' && module.exports) module.exports = api;
+else root.BoxerBot = api;
+}(typeof self !== 'undefined' ? self : this));

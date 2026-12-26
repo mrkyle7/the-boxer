@@ -126,52 +126,20 @@
   let lastPhase = null;
   let roomCode = '';
 
-  // A fight between two phones on the same Wi-Fi (peer.js): the host's phone
-  // runs it (ahead.js), and the other watches and presses over their link.
+  // A fight run on a phone, not the server (peer.js): with friends on the same
+  // Wi-Fi, or alone on a TV.
   const Peer = window.BoxerPeer;
-  let direct = null; // { id, ahead, hear } during one
+  let direct = null;
   Peer.listen({
     send: (msg) => send(msg),
-    hear(m) {
-      if (!direct || m.id !== direct.id) return;
-      if (direct.hear) direct.hear(m);
-      else if (m.press) direct.ahead.press(m.press, 1 - me);
-    },
     changed() { $('room-direct').hidden = !Peer.up(); },
   });
-  function startDirect(msg) {
-    direct = null;
-    if (!msg.direct || onTv) return;
-    const id = msg.direct.seed;
-    if (me !== 0) {
-      let begun = false;
-      direct = {
-        id,
-        hear: Peer.hearer(id, (s, events) => {
-          // Keys already down when it started: the other phone may not have been ready to hear.
-          if (!begun) press({ t: 'input', ...held });
-          begun = true;
-          onState(s, events);
-        }),
-      };
-      return;
-    }
-    const tellOther = Peer.teller(id);
-    const ahead = window.BoxerAhead.create({
-      sim: G,
-      g: G.createGame(names, msg.direct),
-      tell: (news) => send(news),
-      show(s, events) { onState(s, events); tellOther(s, events); },
-    });
-    direct = { id, ahead };
-  }
   /** How long a press takes to get to the fight and back, for the corner of the picture. */
-  const delay = () => (direct ? `${Peer.trip() || 0} ms, same WiFi` : `${rtt} ms`);
+  const delay = () => (direct && Peer.trip() !== null ? `${Peer.trip()} ms, same WiFi` : `${rtt} ms`);
   /** Something pressed or let go in a fight: to wherever it's being run. */
   function press(msg) {
-    if (!direct) send(msg);
-    else if (direct.ahead) direct.ahead.press(msg, me);
-    else Peer.press(direct.id, msg);
+    if (direct) direct.press(msg);
+    else send(msg);
   }
 
   function onMessage(msg) {
@@ -181,6 +149,7 @@
     if (msg.t === 'tvPace') { TV.pace(msg); return; }
     if (msg.t === 'pair') { Peer.pair(msg); return; }
     if (msg.t === 'peer') { Peer.signal(msg); return; }
+    if (msg.t === 'direct') { Peer.direct(msg); return; }
     // Adventure mode has its own screen (adventure-client.js).
     if (msg.t === 'start' && msg.mode === 'adventure') { snap = null; display = null; showKeyboard(false); }
     const AV = window.BoxerAdventureView;
@@ -222,7 +191,7 @@
         $('notice').hidden = true;
         $('rematch').disabled = false;
         $('rematch-note').textContent = '';
-        startDirect(msg);
+        direct = Peer.play({ sim: G, msg, show: onState, held, waiting: () => !$('paused').hidden || !$('notice').hidden });
         show('fight');
         // Keys already down only get sent when they change: say so now.
         if (['left', 'right', 'up', 'down', 'block'].some((k) => held[k])) press({ t: 'input', ...held });
@@ -230,11 +199,11 @@
         break;
       case 'state':
         // (One can still be on its way after you've left, even from an adventure.)
-        // (Fought between two phones, only how it ended comes from the server.)
-        if (direct && msg.s.phase !== 'matchEnd') break;
+        // (Run on a phone, only how it ended comes from the server.)
+        if (direct && !msg.last) break;
         if ($('fight').classList.contains('active') && msg.s.fighters) onState(msg.s, msg.e || []);
         break;
-      case 'takeOver': // the two phones have lost each other, so it's the server's fight now
+      case 'takeOver': // the phones have lost each other, so it's the server's fight now
         direct = null;
         press({ t: 'input', ...held });
         break;
@@ -247,6 +216,7 @@
         $('rematch-note').textContent = `Waiting for ${listNames(msg.waitingFor)}…`;
         break;
       case 'playerLeft':
+        if (direct && msg.seat !== undefined) direct.gone(msg.seat);
         if (snap && snap.phase !== 'matchEnd') announce(`${msg.name} left`, 90, '#ffffff', 'The rest fight on');
         else $('rematch-note').textContent = `${msg.name} left the ring.`;
         break;
@@ -1589,10 +1559,10 @@
 
   $('quick').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'quick' }); });
   $('create').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'create', venue }); });
-  $('start').addEventListener('click', () => { sound.unlock(); send({ t: 'start' }); });
+  $('start').addEventListener('click', () => { sound.unlock(); send({ t: 'start', ahead: TV.connected() }); });
   document.querySelectorAll('[data-bot]').forEach((b) => b.addEventListener('click', () => {
     beforeMatchmaking();
-    send({ t: 'bot', level: b.dataset.bot, venue });
+    send({ t: 'bot', level: b.dataset.bot, venue, ahead: TV.connected() });
   }));
   document.querySelectorAll('[data-add-bot]').forEach((b) => b.addEventListener('click', () => {
     send({ t: 'addBot', level: b.dataset.addBot });
@@ -1628,6 +1598,7 @@
   });
   const toLobby = () => {
     showKeyboard(false);
+    if (direct) direct.catchUp();
     direct = null;
     send({ t: 'leave' });
     snap = null;
@@ -1649,6 +1620,7 @@
   function pauseFight() {
     if (!pausable || !matchOn() || !$('paused').hidden) return;
     for (const k of ['left', 'right', 'up', 'down', 'block']) if (held[k]) setHold(k, false);
+    if (direct) direct.catchUp();
     send({ t: 'pause', on: true });
     $('paused').hidden = false;
     $('paused-back').focus();
@@ -5781,7 +5753,7 @@
   const rank = (f) => (f.state === 'ko' ? 0 : f.state === 'attack' ? 2 : 1);
 
   function frame(now) {
-    if (direct && direct.ahead) direct.ahead.run(now);
+    if (direct) direct.run(now);
     // While a heavy blow holds the picture, it's drawn from the news of that moment.
     const live = snap;
     const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.mode === stopSnap.mode && snap.fighters.length === stopSnap.fighters.length;
