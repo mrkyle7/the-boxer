@@ -8,7 +8,8 @@
 // Over Cast:  phone → TV  { type: 'watch', key }, { type: 'offer', sdp }, { type: 'ice', candidate }
 //             TV → phone  { type: 'want', shared } (send your picture), { type: 'stop' },
 //                         { type: 'answer', sdp }, { type: 'ice', candidate },
-//                         { type: 'video', on } (it's showing, or not), { type: 'pace', text }
+//                         { type: 'video', on } (it's showing, or not),
+//                         { type: 'doing', fps, w, h, ms, decode, missed, by } (once a second)
 //
 // Works in Chrome on Android and computers. iPhone browsers can't cast.
 (function () {
@@ -56,7 +57,15 @@
 
   // ---- The picture, as video --------------------------------------------------
 
-  const VIDEO = { w: 1024, h: 576, fps: 30, bits: 5e6 };
+  // Best first. 60 a second is both smoother and quicker to show; if the
+  // phone or the TV can't keep up, it's the next one down.
+  const VIDEO = [
+    { w: 1024, h: 576, fps: 60, bits: 7e6 },
+    { w: 1024, h: 576, fps: 30, bits: 5e6 },
+    { w: 768, h: 432, fps: 30, bits: 3e6 },
+  ];
+  let kind = 0;
+  let struggled = 0; // seconds in a row it hasn't kept up
   let link = null; // { pc, ctx, sound, timer } while there's a TV to send to
   let streaming = false; // the TV's showing it
   let shared = false; // with other players looking at the same TV
@@ -74,24 +83,29 @@
     stopVideo();
     if (!window.RTCPeerConnection || !HTMLCanvasElement.prototype.captureStream) return;
     const picture = document.createElement('canvas');
-    picture.width = VIDEO.w;
-    picture.height = VIDEO.h;
+    picture.width = VIDEO[kind].w;
+    picture.height = VIDEO[kind].h;
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    const mine = link = { pc, ctx: picture.getContext('2d', { alpha: false }), sound: null, timer: 0, early: [] };
+    const mine = link = { pc, ctx: picture.getContext('2d', { alpha: false }), sound: null, timer: 0, early: [], track: null, sender: null, due: 0, was: null };
     // Something to show between games, as nothing's sent while nothing changes.
     let blink = 0;
     const blank = () => {
       if (performance.now() - paintedAt < 400) return;
       mine.ctx.fillStyle = blink++ % 2 ? '#0c1017' : '#0c1018';
-      mine.ctx.fillRect(0, 0, VIDEO.w, VIDEO.h);
+      mine.ctx.fillRect(0, 0, picture.width, picture.height);
+      if (mine.track) mine.track.requestFrame();
     };
     mine.timer = setInterval(blank, 250);
-    blank();
-    const [track] = picture.captureStream(VIDEO.fps).getVideoTracks();
+    // Sent when it's told to, straight after each picture's drawn: left to
+    // itself it takes them at moments of its own, late and unevenly.
+    const [track] = picture.captureStream(0).getVideoTracks();
     track.contentHint = 'motion';
+    mine.track = track;
+    blank();
     const video = pc.addTransceiver(track, {
-      direction: 'sendonly', streams: [new MediaStream([track])], sendEncodings: [{ maxBitrate: VIDEO.bits, maxFramerate: VIDEO.fps }],
+      direction: 'sendonly', streams: [new MediaStream([track])], sendEncodings: [{ maxBitrate: VIDEO[kind].bits, maxFramerate: VIDEO[kind].fps }],
     });
+    mine.sender = video.sender;
     // H.264 first: the kind phones and Chromecasts have chips for.
     const can = window.RTCRtpSender.getCapabilities && window.RTCRtpSender.getCapabilities('video');
     if (can && video.setCodecPreferences) {
@@ -133,13 +147,51 @@
     }).catch(() => { if (link === mine) stopVideo(); });
   }
 
+  /** The next kind of video down, without starting again. */
+  function easier() {
+    if (kind >= VIDEO.length - 1) return;
+    const { w, h, fps, bits } = VIDEO[++kind];
+    const { canvas } = link.ctx;
+    if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+    const how = link.sender.getParameters();
+    if (!how.encodings || !how.encodings.length) return;
+    how.encodings[0].maxBitrate = bits;
+    how.encodings[0].maxFramerate = fps;
+    link.sender.setParameters(how).catch(() => {});
+  }
+
+  /** Once a second the TV says how it's going: add this phone's side, show it, and ease off if it's too much. */
+  async function report(tv) {
+    const mine = link;
+    if (!mine) return;
+    let now = null;
+    let wifi = 0;
+    (await mine.pc.getStats()).forEach((r) => {
+      if (r.type === 'outbound-rtp' && (r.kind || r.mediaType) === 'video') now = r;
+      if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime) wifi = Math.round(r.currentRoundTripTime * 500);
+    });
+    if (link !== mine || !now) return;
+    const { was } = mine;
+    mine.was = now;
+    const sent = was ? now.framesEncoded - was.framesEncoded : 0;
+    if (sent <= 0) return;
+    const encode = Math.round(((now.totalEncodeTime - was.totalEncodeTime) / sent) * 1000);
+    const chip = String(tv.by || '').replace(/VideoDecoder|Decoder/g, '');
+    pace(`${tv.fps}/${sent} fps · ${tv.w}x${tv.h} · phone ${encode} + wifi ${wifi} + TV ${tv.ms} ms · ${tv.missed} missed${chip ? ` · ${chip}` : ''}`);
+    if (performance.now() - paintedAt > 200) return; // between games
+    const each = 1000 / VIDEO[kind].fps;
+    const late = tv.missed > sent * 0.12 || tv.fps < sent * 0.8 || tv.decode > each * 0.9 || encode > each * 1.5;
+    struggled = late ? struggled + 1 : 0;
+    if (struggled >= 4) { struggled = 0; easier(); }
+  }
+
   function heard(m) {
     if (m.type === 'want') {
       shared = !!m.shared;
       if (m.again || !link) startVideo();
     } else if (m.type === 'stop') stopVideo();
-    else if (m.type === 'pace') pace(m.text);
     else if (!link) return;
+    else if (m.type === 'doing') report(m).catch(() => {});
     else if (m.type === 'answer') answered(link, m.sdp);
     else if (m.type === 'ice') {
       if (link.early) link.early.push(m.candidate);
@@ -155,6 +207,8 @@
 
   function connected(to) {
     session = to;
+    kind = 0;
+    struggled = 0;
     session.addMessageListener(CHANNEL, (channel, text) => {
       if (session !== to) return;
       let m;
@@ -190,8 +244,15 @@
     /** Each picture of the game, once drawn. */
     picture(canvas) {
       if (!link) return;
-      paintedAt = performance.now();
-      link.ctx.drawImage(canvas, 0, 0, VIDEO.w, VIDEO.h);
+      const now = performance.now();
+      paintedAt = now;
+      // Phones can draw 90 or 120 a second: only as many as are wanted.
+      const each = 1000 / VIDEO[kind].fps;
+      if (now < link.due - 4) return;
+      link.due = Math.max(link.due + each, now);
+      const { canvas: picture } = link.ctx;
+      link.ctx.drawImage(canvas, 0, 0, picture.width, picture.height);
+      link.track.requestFrame();
     },
     /** Where the sound goes: the TV, or this phone's speaker. */
     speaker: (ac) => (showing && streaming && link && link.sound && link.sound.context === ac ? link.sound : ac.destination),

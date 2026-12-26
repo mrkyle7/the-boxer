@@ -1539,7 +1539,7 @@
   }));
   // The level to start on, picked in the lobby (adventure-client.js).
   const advLevel = () => Number((document.querySelector('[data-adv-level].on') || { dataset: {} }).dataset.advLevel) || 0;
-  $('adventure-solo').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', solo: true, level: advLevel() }); });
+  $('adventure-solo').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', solo: true, level: advLevel(), ahead: TV.connected() }); });
   $('adventure-team').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', level: advLevel() }); });
   $('adventure-versus').addEventListener('click', () => { beforeMatchmaking(); send({ t: 'adventure', versus: true, level: advLevel() }); });
   $('join-form').addEventListener('submit', (e) => {

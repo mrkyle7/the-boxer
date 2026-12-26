@@ -269,26 +269,70 @@ function startAdventure(room) {
   // How much of each player's score is in their total already: what was
   // counted when the save was made (nothing, for saves from before totals).
   room.counted = [resume ? resume.counted || 0 : 0];
-  room.game = Adventure.createGame(names, { level: room.level, versus: room.versus, resume, seed: Math.floor(Math.random() * 2 ** 31) });
+  const options = { level: room.level, versus: room.versus, resume, seed: Math.floor(Math.random() * 2 ** 31) };
+  room.game = Adventure.createGame(names, options);
+  room.ahead = room.mayRunAhead && names.length === 1 ? { news: [], sums: [], to: 0, may: 30 } : null;
   room.rematch = new Set();
   room.fighters.forEach((p, i) => {
     p.seat = i;
-    send(p, { t: 'start', you: i, names, code: room.code, mode: 'adventure' });
+    send(p, { t: 'start', you: i, names, code: room.code, mode: 'adventure', ...(room.ahead ? { ahead: options } : {}) });
   });
   stopLoop(room);
   let n = 0;
   room.loop = setInterval(() => {
+    if (room.ahead) { followAlong(room); return; }
     if (room.paused) return; // on your own, with the menu open
     Adventure.step(room.game);
     if (++n % ADVENTURE_BROADCAST_EVERY !== 0 && !room.game.over) return;
     sendState(room, { t: 'state', s: Adventure.snapshot(room.game), e: room.game.events });
     room.game.events = [];
-    if (room.game.over) {
-      stopLoop(room);
-      for (const p of room.fighters) send(p, { t: 'adventureOver', won: room.game.won });
-      recordScore(room);
-    }
+    if (room.game.over) adventureOver(room);
   }, 1000 / Adventure.TICK_RATE);
+}
+
+function adventureOver(room) {
+  stopLoop(room);
+  for (const p of room.fighters) send(p, { t: 'adventureOver', won: room.game.won });
+  recordScore(room);
+}
+
+// ---- Running ahead ------------------------------------------------------------
+//
+// Casting, on your own: waiting for a press to get here and back, on top of
+// the video's delay, is too slow. So the phone runs the game itself from the
+// same seed ("Running ahead" in public/adventure-client.js) and says how far
+// it's got and what was pressed at which tick ('ran'). This plays the same
+// game along behind, so the score's still this one's, and no faster than real
+// time. If the two ever disagree, the phone's told to go by this one.
+
+const AHEAD_MOST = 600; // ticks a phone can be ahead after a hiccup in its connection
+
+function followAlong(room) {
+  const { ahead: run, game: g } = room;
+  run.may = Math.min(run.may + 1.01, g.tick + AHEAD_MOST); // (a phone's clock can run a little fast)
+  const from = g.tick;
+  let agree = true;
+  while (agree && !g.over && g.tick < run.to && g.tick < run.may) {
+    while (run.news.length && run.news[0][0] <= g.tick) {
+      const [, msg] = run.news.shift();
+      if (msg.t === 'input') Adventure.setHeld(g, 0, msg);
+      else if (msg.t === 'action') Adventure.pressAction(g, 0, msg.a);
+      else if (msg.t === 'type') Adventure.typeKey(g, 0, msg.k);
+    }
+    Adventure.step(g);
+    while (run.sums.length && run.sums[0][0] < g.tick) run.sums.shift();
+    if (run.sums.length && run.sums[0][0] === g.tick) agree = run.sums.shift()[1] === Adventure.gist(g);
+  }
+  if (g.tick !== from) {
+    if (tvs.size) stateToTvs(room, { t: 'state', s: Adventure.snapshot(g), e: g.events });
+    g.events = [];
+  }
+  if (!agree) {
+    console.error('Running ahead: the phone and the server disagreed at tick', g.tick);
+    room.ahead = null;
+    send(room.fighters[0], { t: 'takeOver' });
+  }
+  if (g.over) adventureOver(room);
 }
 
 /**
@@ -390,6 +434,7 @@ function leaveRoom(ws) {
   ws.screen = null;
   const room = ws.room;
   if (!room) return;
+  if (room.ahead && fighting(room)) followAlong(room); // anything it's just heard about
   ws.room = null;
   if (room.resume && room.resumer === ws) {
     // Left before it started: the save's still theirs.
@@ -454,7 +499,7 @@ function cleanName(raw) {
   return name || 'Boxer';
 }
 
-const PLAYING = new Set(['got', 'input', 'action', 'type', 'ping']); // many a second, and nobody moves room
+const PLAYING = new Set(['got', 'ran', 'input', 'action', 'type', 'ping']); // many a second, and nobody moves room
 
 const handlers = {
   hello(ws, msg) {
@@ -507,6 +552,7 @@ const handlers = {
     // Which level to start on (all four can be picked from the lobby).
     room.level = Math.max(0, Math.min(Adventure.LEVELS.length - 1, Math.floor(Number(msg.level)) || 0));
     room.versus = !!msg.versus && !msg.solo;
+    room.mayRunAhead = !!(msg.solo && msg.ahead);
     addPlayer(room, ws);
     if (msg.solo) startMatch(room);
     else sendRoom(room);
@@ -536,6 +582,7 @@ const handlers = {
   saveQuit(ws) {
     const room = ws.room;
     if (!room || !adventure(room)) return;
+    if (room.ahead && fighting(room)) followAlong(room);
     if (!fighting(room)) {
       // It ended just as they pressed it: nothing to save.
       leaveRoom(ws);
@@ -565,6 +612,7 @@ const handlers = {
       room.resume = save;
       room.versus = !!save.versus;
       room.resumer = ws;
+      room.mayRunAhead = !!(msg.solo && msg.ahead);
       addPlayer(room, ws);
       if (msg.solo) startMatch(room);
       else sendRoom(room);
@@ -603,16 +651,27 @@ const handlers = {
     }
   },
   input(ws, msg) {
-    if (!ws.room || !ws.room.game || typeof ws.seat !== 'number') return;
+    if (!ws.room || !ws.room.game || ws.room.ahead || typeof ws.seat !== 'number') return;
     simOf(ws.room).setHeld(ws.room.game, ws.seat, msg);
   },
   action(ws, msg) {
-    if (!ws.room || !ws.room.game || typeof ws.seat !== 'number') return;
+    if (!ws.room || !ws.room.game || ws.room.ahead || typeof ws.seat !== 'number') return;
     simOf(ws.room).pressAction(ws.room.game, ws.seat, msg.a);
   },
   type(ws, msg) {
-    if (!ws.room || !ws.room.game || typeof ws.seat !== 'number') return;
+    if (!ws.room || !ws.room.game || ws.room.ahead || typeof ws.seat !== 'number') return;
     simOf(ws.room).typeKey(ws.room.game, ws.seat, msg.k);
+  },
+  /** A phone running ahead: the tick it's got to, and what was pressed on the way. */
+  ran(ws, msg) {
+    const run = ws.room && ws.room.ahead;
+    if (!run || ws.seat !== 0) return;
+    const { tick } = ws.room.game;
+    for (const one of Array.isArray(msg.news) ? msg.news.slice(0, 200) : []) {
+      if (Array.isArray(one) && Number.isInteger(one[0]) && one[1] && run.news.length < 2000) run.news.push(one);
+    }
+    if (Array.isArray(msg.sum) && msg.sum[0] > tick && run.sums.length < 100) run.sums.push(msg.sum);
+    if (Number.isInteger(msg.to) && msg.to > run.to) run.to = Math.min(msg.to, tick + 10 * AHEAD_MOST);
   },
   rematch(ws) {
     const room = ws.room;
