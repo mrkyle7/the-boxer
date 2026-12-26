@@ -4,9 +4,11 @@
 //   phone → TV   { type: 'watch', key }
 //
 // It then watches that phone's game straight from the game's server ("TVs" in
-// server.js), drawn by the same code as on the phone: this borrows the game's
-// screens from index.html and runs its scripts, which check window.BoxerTv and
-// never send anything. So a change to the game is on the TV as well.
+// server.js). This borrows the game's screens from index.html and runs its
+// scripts, which check window.BoxerTv and never send anything, so a change to
+// the game is on the TV as well. The picture of the game comes from the phone
+// as video when it can ("The phone's picture", below); until it does, or if it
+// won't, the TV draws it with those same scripts.
 //
 // Chromecasts can be years behind: keep to plain, older JavaScript here.
 (function () {
@@ -17,6 +19,7 @@
 
   // ---- Which phones --------------------------------------------------------
 
+  let got = 0; // pictures of the game received
   const keys = new Map(); // a phone (its Cast sender) → its key
   let send = null; // to the server, while connected
   let again = null;
@@ -24,6 +27,7 @@
   function watch() {
     clearTimeout(again);
     if (send) send({ t: 'watch', keys: Array.from(keys.values()) });
+    if (from && pc) say(from, { type: 'want', shared: keys.size > 1 });
   }
 
   function home() {
@@ -31,18 +35,260 @@
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'tv-home'));
   }
 
+  // ---- Keeping up ------------------------------------------------------------
+  //
+  // A Chromecast is far slower than a phone. So the TV starts on a smaller
+  // canvas (scaled up to the screen) at a steady 30 pictures a second, and goes
+  // down a size if it can't keep that up, unless that turns out not to help.
+  // Only one with plenty of time to spare tries a bigger size, and then 60.
+
+  const SIZES = [0.8, 0.65, 0.5, 0.4]; // of 1000 x 560
+  const LOOK = 15; // pictures drawn before a decision
+  const STEADY = 8000; // ms with time to spare before trying for more
+  let size = 1;
+  let full = false; // 60 a second
+  let most = 0; // the biggest and smallest sizes worth having
+  let least = SIZES.length - 1;
+  let mayFull = true;
+  let tried = null; // the last change: 'more', or how slow it was before going down a size
+  let lateBefore = false;
+  let easySince = 0;
+  let fresh = false; // a picture's being drawn this time round
+  let pictures = 0; // since the last decision, how long they took up the TV, and how far apart they came
+  let busy = 0;
+  let apart = 0;
+  let drawn = 0;
+  let showing = false; // the phone's video, so there's nothing to draw here
+
+  // The game asks to draw at every refresh of the screen. Here it's called at
+  // the pace the TV can manage, and nothing at all happens in between: even an
+  // empty refresh costs something.
+  const refresh = window.requestAnimationFrame.bind(window);
+  const waiting = [];
+  let last = 0;
+  window.requestAnimationFrame = (fn) => waiting.push(fn);
+  const after = new MessageChannel(); // hears once the picture's been painted
+  let began = 0;
+  after.port1.onmessage = () => {
+    const took = performance.now() - began;
+    if (fresh) {
+      busy += took;
+      if (++pictures >= LOOK) judge();
+    }
+    const gap = (full ? 16 : 33) - took;
+    // A few ms early, to be ready for the refresh it's meant for.
+    if (gap > 14) setTimeout(() => refresh(turn), gap - 12);
+    else refresh(turn);
+  };
+  function turn(now) {
+    if (fresh && now - last < 1500) apart += now - last;
+    last = now;
+    began = performance.now();
+    fresh = false;
+    if (showing) { setTimeout(() => refresh(turn), 200); return; } // the phone's doing the drawing
+    for (const fn of waiting.splice(0)) {
+      try { fn(now); } catch (err) { setTimeout(() => { throw err; }); }
+    }
+    after.port2.postMessage(0);
+  }
+  refresh(turn);
+
+  function judge() {
+    const now = performance.now();
+    const each = apart / pictures;
+    const cost = busy / pictures;
+    pictures = 0;
+    busy = 0;
+    apart = 0;
+    if (typeof tried === 'number') { // a size smaller: is it any quicker?
+      if (cost >= tried) { size--; least = size; }
+      tried = null;
+    }
+    if (cost > 9 || each > (full ? 20 : 38)) easySince = now;
+    if (each <= (full ? 20 : 39)) lateBefore = false;
+    else if (!lateBefore) lateBefore = true; // once can happen to anyone
+    else {
+      lateBefore = false;
+      if (full) { full = false; mayFull = false; }
+      else if (tried === 'more') { size++; most = size; }
+      else if (size < least) { size++; tried = cost; return; }
+      tried = null;
+    }
+    if (now - easySince < STEADY) return;
+    easySince = now;
+    tried = 'more';
+    if (size > most) size--;
+    else if (mayFull && !full) full = true;
+    else tried = null;
+  }
+
+  // Stands in for perf.js, which is for phones and computers.
+  const pace = {
+    frame() {},
+    ratio: () => SIZES[size],
+    level: () => size,
+    behind: () => true, // scenery's painted ahead a little at a time
+    fine: () => false,
+  };
+
+  // The scenery is on a canvas under the game's own, drawn every third time.
+  const backs = new Map();
+  function backdrop(front, dpr, W, H, what, draw) {
+    const canvas = front.canvas;
+    fresh = true;
+    drawn++;
+    let b = backs.get(canvas);
+    if (!b) {
+      const c = document.createElement('canvas');
+      c.className = 'backdrop';
+      canvas.parentNode.insertBefore(c, canvas);
+      b = { c, x: c.getContext('2d', { alpha: false }), age: 0, what: '' };
+      backs.set(canvas, b);
+    }
+    const resized = b.c.width !== canvas.width || b.c.height !== canvas.height;
+    if (resized) { b.c.width = canvas.width; b.c.height = canvas.height; }
+    if (resized || b.what !== what || ++b.age >= 3) {
+      b.age = 0;
+      b.what = what;
+      b.x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw(b.x);
+    }
+    front.save();
+    front.setTransform(1, 0, 0, 1, 0, 0);
+    front.clearRect(0, 0, canvas.width, canvas.height);
+    front.restore();
+  }
+
+  // ---- The phone's picture ---------------------------------------------------
+  //
+  // The phone whose game this is draws it anyway, so it's asked for that as
+  // live video, which is no trouble for a Chromecast.
+
+  let say = () => {}; // to a phone: (sender, message)
+  let from = null; // the phone being asked
+  let pc = null;
+  let tries = 0;
+  let statsTimer = null;
+
+  const video = document.createElement('video');
+  video.id = 'tv-video';
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true; // the sound comes separately, so the picture never waits for it
+  const speaker = new Audio();
+  speaker.autoplay = true;
+
+  function show(on) {
+    if (showing === on) return;
+    showing = on;
+    document.body.classList.toggle('video', on);
+    if (send) send({ t: 'video', on });
+    if (from) say(from, { type: 'video', on });
+  }
+  function hangUp() {
+    clearInterval(statsTimer);
+    if (pc) { pc.ontrack = pc.onicecandidate = pc.onconnectionstatechange = null; pc.close(); }
+    pc = null;
+    show(false);
+    video.srcObject = null;
+    speaker.srcObject = null;
+  }
+  /** Asks the phone that's got the game on the TV for its picture. */
+  function ask(key) {
+    const sender = Array.from(keys.keys()).find((k) => keys.get(k) === key) || null;
+    if (sender !== from) {
+      if (from) say(from, { type: 'stop' });
+      hangUp();
+      from = sender;
+      tries = 0;
+    }
+    if (from && window.RTCPeerConnection) say(from, { type: 'want', shared: keys.size > 1, again: !pc });
+  }
+  function failed() {
+    hangUp();
+    if (++tries > 2 || !from) return; // it's drawn here instead
+    setTimeout(() => { if (from && !pc) say(from, { type: 'want', shared: keys.size > 1, again: true }); }, 3000);
+  }
+
+  function answer(sdp) {
+    hangUp();
+    const to = from;
+    const mine = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    mine.early = []; // ways to reach the phone that came before its offer was dealt with
+    mine.ontrack = (e) => {
+      // As soon as each picture arrives: this is for playing, not watching.
+      if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
+      if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
+      const el = e.track.kind === 'video' ? video : speaker;
+      el.srcObject = new MediaStream([e.track]);
+      const playing = el.play();
+      if (playing) playing.catch(() => {});
+    };
+    mine.onicecandidate = (e) => { if (e.candidate) say(to, { type: 'ice', candidate: e.candidate.toJSON() }); };
+    mine.onconnectionstatechange = () => { if (mine.connectionState === 'failed') failed(); };
+    mine.setRemoteDescription({ type: 'offer', sdp })
+      .then(() => {
+        mine.early.splice(0).forEach((c) => mine.addIceCandidate(c).catch(() => {}));
+        mine.early = null;
+        return mine.createAnswer();
+      })
+      .then((a) => mine.setLocalDescription(a))
+      .then(() => { if (pc === mine) say(to, { type: 'answer', sdp: mine.localDescription.sdp }); })
+      .catch(() => { if (pc === mine) failed(); });
+    // It's on once there's really something to see. If it never comes, or
+    // stops coming (even between games there are a few a second), it's off.
+    let before = -1;
+    let still = 0;
+    let waits = 0;
+    statsTimer = setInterval(() => mine.getStats().then((all) => {
+      if (pc !== mine) return;
+      all.forEach((r) => {
+        if (r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'video') return;
+        const had = r.framesDecoded || 0;
+        const fps = before < 0 ? 0 : had - before;
+        if (had > 0 && fps > 0) { still = 0; show(true); } else still++;
+        const lag = r.jitterBufferEmittedCount ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000) : 0;
+        if (showing) say(to, { type: 'pace', text: `video, ${fps} fps · ${video.videoWidth}x${video.videoHeight} · ${lag} ms held · ${r.framesDropped || 0} missed` });
+        before = had;
+      });
+      if (showing ? still >= 4 : ++waits >= 12) failed();
+    }), 1000);
+  }
+
+  // The server's told how far along this is, so it can hold back when the TV
+  // or its Wi-Fi can't keep up (the picture would run later and later), and
+  // the phone can say how the TV's doing.
+  let toldAt = 0;
+  function received() {
+    got++;
+    if (got % 2 || !send) return;
+    const now = performance.now();
+    const m = { t: 'got', n: got };
+    if (!showing && now - toldAt > 2000) {
+      m.fps = Math.round((drawn * 1000) / (now - toldAt));
+      m.size = Math.round(SIZES[size] * 100);
+      drawn = 0;
+      toldAt = now;
+    }
+    send(m);
+  }
+
   window.BoxerTv = {
+    pace,
+    backdrop,
     /** More than one player looking at this TV. */
     shared: () => keys.size > 1,
-    open(fn) { send = fn; watch(); },
+    open(fn) { send = fn; got = 0; watch(); if (showing) send({ t: 'video', on: true }); },
     close() { send = null; clearTimeout(again); home(); },
     /** Messages only a TV gets. True if there's nothing more to do with this one. */
     message(m) {
       if (m.t === 'home') { home(); return true; }
+      if (m.t === 'lead') { ask(m.key); return true; }
       if (m.t === 'paused') { $('tv-paused').hidden = !m.on; return true; }
       // A phone that has lost its connection may be back in a moment, and a
       // new one's key can get here first.
       if (m.t === 'watching') { if (m.missing.length) again = setTimeout(watch, 3000); return true; }
+      if (m.t === 'state') received();
       if (m.t !== 'state') $('tv-paused').hidden = true;
       if (m.t === 'room') { m.host = false; m.you = -1; } // whose room it is, not "yours"
       return false;
@@ -70,6 +316,7 @@
     const app = document.importNode(page.getElementById('app'), true);
     app.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
     app.prepend($('tv-home'));
+    app.prepend(video);
     document.body.prepend(app);
     // Its own scripts, in order (not the site's, like break.js).
     page.querySelectorAll('body script[src]').forEach((s) => {
@@ -84,13 +331,24 @@
 
   if (!window.cast || !cast.framework) return; // opened in an ordinary browser
   const context = cast.framework.CastReceiverContext.getInstance();
+  say = (sender, message) => { try { context.sendCustomMessage(CHANNEL, sender, message); } catch (err) { /* gone */ } };
   context.addCustomMessageListener(CHANNEL, (event) => {
     const m = event.data;
-    if (!m || m.type !== 'watch' || typeof m.key !== 'string') return;
-    keys.set(event.senderId, m.key);
-    watch();
+    if (!m) return;
+    if (m.type === 'watch' && typeof m.key === 'string') {
+      // The same phone with a new key has been away: start its picture again.
+      if (event.senderId === from) { hangUp(); from = null; }
+      keys.set(event.senderId, m.key);
+      watch();
+    } else if (event.senderId !== from) return;
+    else if (m.type === 'offer') answer(m.sdp);
+    else if (m.type === 'ice' && pc) {
+      if (pc.early) pc.early.push(m.candidate);
+      else pc.addIceCandidate(m.candidate).catch(() => {});
+    }
   });
   context.addEventListener(cast.framework.system.EventType.SENDER_DISCONNECTED, (event) => {
+    if (event.senderId === from) { hangUp(); from = null; }
     if (keys.delete(event.senderId)) watch();
   });
   const options = new cast.framework.CastReceiverOptions();

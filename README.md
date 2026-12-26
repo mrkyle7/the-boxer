@@ -108,7 +108,7 @@ In Chrome on Android or a computer, the Cast button in the lobby (and the waitin
 
 Friends can use the same TV: they join your room (the TV shows its code), press Cast and pick that TV, and their phones become controllers too. Someone casting while in a different game keeps the picture on their own phone, and the TV moves on to them when the first game ends.
 
-The TV connects to the server itself and watches the phone's game, so nothing goes through the phone twice. iPhone browsers can't cast.
+The phone draws the game and sends it to the TV as live video over your Wi-Fi, as Chromecasts are too slow to draw it well themselves. If the video can't get through, the TV draws a lighter version itself. The small print on the phone says which it's doing, and how fast. iPhone browsers can't cast.
 
 ## Run it
 

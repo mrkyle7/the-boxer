@@ -6,6 +6,8 @@
 
   const INK = '#1a1625'; // outlines, everywhere
   const TAU = Math.PI * 2;
+  /** Things that fly about move a 60th of a second at a time: how many of those have gone by in `dt` seconds. */
+  const steps = (dt) => Math.max(1, Math.round(dt * 60));
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
   // Players who ask their device for less movement get no freezes, and gentler
@@ -772,7 +774,7 @@
   const clearStrips = () => pieces.clear();
 
   const api = {
-    INK, calm, hash, setDpr, sprite, volume, flashAt, squash, squashNow, burst, drawBursts, streak, spring, popText,
+    INK, steps, calm, hash, setDpr, sprite, volume, flashAt, squash, squashNow, burst, drawBursts, streak, spring, popText,
     bar, panel, pip, label, makeRope, drawRope, beam, fog, wood, metal, stone, picture, strip, warm, clearStrips, shakeBy, snap, fine, slowness, properly,
     inSprite: () => inSprite,
   };

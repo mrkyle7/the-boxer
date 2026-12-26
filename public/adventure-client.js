@@ -2770,19 +2770,34 @@
 
   // ---- Pickups ---------------------------------------------------------------
 
+  /** A coin, turned to be `w` across. */
+  function drawCoin(x, y, w) {
+    ellipse(x, y, w + 1.8, 14.8, FX.INK);
+    ellipse(x, y, w, 13, '#e0a400');
+    ellipse(x, y, Math.max(0.5, w - 3), 10, '#ffd23f');
+    if (w > 5) ellipse(x - w * 0.35, y - 5, w * 0.2, 3.4, 'rgba(255,255,255,0.75)', 0.4);
+    if (w > 6) {
+      ctx.fillStyle = '#e0a400';
+      ctx.fillRect(x - 1.5, y - 6, 3, 12);
+    }
+  }
+
   function drawPickup(pk, clock) {
     if (pk.type === 'golden') { drawGoldenGlove(pk.x, pk.y, clock); return; }
     const bob = Math.sin(clock * 3 + pk.x * 0.05) * 4;
     if (pk.type === 'coin') {
       const w = Math.abs(Math.cos(clock * 4 + pk.x * 0.02)) * 12 + 1.5;
-      ellipse(pk.x, pk.y + bob, w + 1.8, 14.8, FX.INK);
-      ellipse(pk.x, pk.y + bob, w, 13, '#e0a400');
-      ellipse(pk.x, pk.y + bob, Math.max(0.5, w - 3), 10, '#ffd23f');
-      if (w > 5) ellipse(pk.x - w * 0.35, pk.y + bob - 5, w * 0.2, 3.4, 'rgba(255,255,255,0.75)', 0.4);
-      if (w > 6) {
-        ctx.fillStyle = '#e0a400';
-        ctx.fillRect(pk.x - 1.5, pk.y + bob - 6, 3, 12);
+      if (!FX.fine()) {
+        // An older machine turns it through a dozen ready-made pictures.
+        const near = Math.round(w);
+        FX.picture(ctx, `coin|${near}`, pk.x - 16, pk.y + bob - 16, 32, 32, 0, (c) => {
+          const real = ctx;
+          ctx = c;
+          try { drawCoin(16, 16, near); } finally { ctx = real; }
+        });
+        return;
       }
+      drawCoin(pk.x, pk.y + bob, w);
     } else if (pk.type === 'heart') {
       ellipse(pk.x, pk.y + bob, 22, 22, 'rgba(255,90,120,0.18)');
       heartShape(pk.x, pk.y + bob + 4, 16, '#ff3b5c');
@@ -4799,11 +4814,7 @@
     const top = y - A.PLAYER_H - 16;
     ctx.font = '15px Barlow, system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-    ctx.strokeText(p.name, x, top);
-    ctx.fillStyle = pal.name;
-    ctx.fillText(p.name, x, top);
+    FX.label(ctx, p.name, x, top, pal.name, 3);
     let above = top - 14;
     if (isYou(i) && snap.players.length > 1) {
       ctx.fillStyle = pal.name;
@@ -4942,7 +4953,7 @@
   }
 
   let bossTrail = null; // what the boss has just lost, draining away behind its bar
-  function drawHud(s, clock) {
+  function drawHud(s, clock, steps) {
     const pal = art().PALETTE;
     s.players.forEach((p, i) => {
       const x = 12 + i * 176;
@@ -4961,7 +4972,7 @@
       const d = pdisp[i];
       if (d) {
         if (d.hpTrail === undefined || d.hpTrail < p.hp) d.hpTrail = p.hp;
-        d.hpTrail = Math.max(p.hp, d.hpTrail - 0.6);
+        d.hpTrail = Math.max(p.hp, d.hpTrail - 0.6 * steps);
       }
       FX.bar(ctx, x + 14, y + 27, 142, 10, { frac: k, trail: d ? d.hpTrail / A.MAX_HP : 0, color: k > 0.5 ? '#4fd36a' : k > 0.25 ? '#ffd23f' : '#ff5a5a' });
       if (p.state === 'ko') {
@@ -5020,7 +5031,7 @@
       ctx.textAlign = 'left';
       FX.label(ctx, b.name.toUpperCase(), bx, by - 7, '#ff9a7a');
       if (bossTrail === null || bossTrail.id !== s.level || bossTrail.hp < b.hp) bossTrail = { id: s.level, hp: b.hp };
-      bossTrail.hp = Math.max(b.hp, bossTrail.hp - b.maxHp * 0.003);
+      bossTrail.hp = Math.max(b.hp, bossTrail.hp - b.maxHp * 0.003 * steps);
       FX.bar(ctx, bx, by, bw, 13, { frac: b.hp / b.maxHp, trail: bossTrail.hp / b.maxHp, color: b.hp < b.maxHp / 2 ? '#ff3b3b' : '#ff8a3a' });
     }
 
@@ -5046,7 +5057,7 @@
         ctx.fillText(banner.sub, 0, 44);
       }
       ctx.restore();
-      banner.life--;
+      banner.life -= steps;
       if (banner.life <= 0 || k <= 0) banner = null;
     }
   }
@@ -5076,7 +5087,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!isActive()) return;
-    if (window.BoxerCast.showing()) { // the TV has the picture
+    if (window.BoxerCast.showing() && !window.BoxerCast.streaming()) { // the TV has the picture
       effects.length = texts.length = bursts.length = 0;
       banner = null;
       return;
@@ -5087,10 +5098,12 @@
     if (stopped) snap = stopSnap;
     else stopSnap = null;
     try { drawFrame(now, stopped); } finally { if (stopped) snap = live; }
+    if (window.BoxerCast.streaming()) window.BoxerCast.picture(canvas);
   }
 
   function drawFrame(now, stopped) {
-    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    const dt = Math.min(0.1, (now - lastFrame) / 1000);
+    const steps = FX.steps(dt);
     lastFrame = now;
     const clock = now / 1000;
     if (window.BoxerPerf) window.BoxerPerf.frame(now);
@@ -5110,10 +5123,17 @@
     ctx.save();
     if (shake > 0.3) {
       FX.shakeBy(ctx, W, H, Math.min(shake, 16) * (FX.calm() ? 0.25 : 1));
-      shake *= 0.88;
+      shake *= 0.88 ** steps;
     }
-    drawSky(clock);
-    drawThemeOverlay(s, clock);
+    const behind = () => { drawSky(clock); drawThemeOverlay(s, clock); };
+    if (window.BoxerTv) {
+      // On a layer of its own there, so it needn't be drawn for every picture.
+      window.BoxerTv.backdrop(ctx, dpr, W, H, `${s.level}|${roomNow() ? 'room' : ''}`, (c) => {
+        const front = ctx;
+        ctx = c;
+        try { behind(); } finally { ctx = front; }
+      });
+    } else behind();
     ctx.save();
     ctx.translate(-FX.snap(cam), 0);
     drawArenaBack(clock);
@@ -5162,10 +5182,12 @@
 
     for (let n = effects.length - 1; n >= 0; n--) {
       const p = effects[n];
-      p.x += p.vx;
-      p.y += p.vy;
-      p.vy += p.float ? -0.02 : 0.25;
-      p.life--;
+      for (let k = 0; k < steps; k++) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += p.float ? -0.02 : 0.25;
+        p.life--;
+      }
       ctx.globalAlpha = clamp01(p.life / 20);
       ctx.fillStyle = p.color;
       if (p.float) ellipse(p.x, p.y, p.size, p.size * 0.8, p.color);
@@ -5193,7 +5215,7 @@
       ctx.fillText(`\u23F8 TIME STOPPED ${Math.ceil(s.stopped / A.TICK_RATE)}`, W / 2, 78);
     }
     ctx.restore();
-    drawHud(s, clock);
+    drawHud(s, clock, steps);
     coopArt.hud(s);
   }
   requestAnimationFrame(frame);

@@ -443,6 +443,7 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .ontv p { margin: 6px 0 0; }
 .ontv b { color: var(--gold); }
 .ontv .how { color: var(--muted); font-size: 14px; }
+.ontv .pace { font-size: 11px; opacity: 0.7; }
 .casting .adv-menu-btn { top: 4px; right: 4px; width: 52px; height: 44px; }
 /* There's no picture for these to sit on: the middle of the screen, over the buttons. */
 .casting .result, .casting .notice { position: fixed; z-index: 2; max-height: calc(100vh - 16px); }
