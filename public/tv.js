@@ -42,7 +42,7 @@
   // down a size if it can't keep that up, unless that turns out not to help.
   // Only one with plenty of time to spare tries a bigger size, and then 60.
 
-  const SIZES = [0.8, 0.65, 0.5, 0.4]; // of 1000 x 560
+  const SIZES = [0.8, 0.65, 0.5, 0.4, 0.3]; // of 1000 x 560
   const LOOK = 15; // pictures drawn before a decision
   const STEADY = 8000; // ms with time to spare before trying for more
   let size = 1;
@@ -72,7 +72,6 @@
   after.port1.onmessage = () => {
     const took = performance.now() - began;
     if (fresh) {
-      painted();
       busy += took;
       if (++pictures >= LOOK) judge();
     }
@@ -86,11 +85,18 @@
     last = now;
     began = performance.now();
     fresh = false;
-    if (showing) { setTimeout(() => refresh(turn), 200); return; } // the phone's doing the drawing
-    for (const fn of waiting.splice(0)) {
-      try { fn(now); } catch (err) { setTimeout(() => { throw err; }); }
-    }
+    if (showing || isNear()) { setTimeout(() => refresh(turn), 100); return; } // the phone's drawing, or saying when to
+    if (told) { told = false; if (send) send({ t: 'video', on: false }); } // the phone's stopped: back to the server's news
+    draw(now);
     after.port2.postMessage(0);
+  }
+  let lastDrawn = 0;
+  function draw(now) {
+    lastDrawn = Math.max(now, lastDrawn + 1); // the two ways of drawing tell the time a little differently
+    for (const fn of waiting.splice(0)) {
+      try { fn(lastDrawn); } catch (err) { setTimeout(() => { throw err; }); }
+    }
+    if (now < flashUntil && painting) blot(painting);
   }
   refresh(turn);
 
@@ -132,17 +138,24 @@
     fine: () => false,
   };
 
-  // The scenery is on a canvas under the game's own, drawn every third time.
+  // The game's canvases are never seen through, which is less work to show.
+  const context2d = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function getContext(kind, options) {
+    const solid = this.id === 'canvas' || this.id === 'adv-canvas';
+    return context2d.call(this, kind, solid ? Object.assign({ alpha: false }, options) : options);
+  };
+
+  // The scenery's kept as a picture of its own, drawn every third time.
   const backs = new Map();
+  let painting = null; // what the game was last drawn on
   function backdrop(front, dpr, W, H, what, draw) {
     const canvas = front.canvas;
     fresh = true;
     drawn++;
+    painting = front;
     let b = backs.get(canvas);
     if (!b) {
       const c = document.createElement('canvas');
-      c.className = 'backdrop';
-      canvas.parentNode.insertBefore(c, canvas);
       b = { c, x: c.getContext('2d', { alpha: false }), age: 0, what: '' };
       backs.set(canvas, b);
     }
@@ -156,7 +169,7 @@
     }
     front.save();
     front.setTransform(1, 0, 0, 1, 0, 0);
-    front.clearRect(0, 0, canvas.width, canvas.height);
+    front.drawImage(b.c, 0, 0);
     front.restore();
   }
 
@@ -215,6 +228,7 @@
     hangUp();
     const to = from;
     const mine = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    heard = 0; // it counts from one again
     mine.early = []; // ways to reach the phone that came before its offer was dealt with
     mine.ontrack = (e) => {
       // As soon as each picture arrives: this is for playing, not watching.
@@ -294,22 +308,81 @@
   }
 
   // Sent the game itself by the phone that's running it: drawn from that, not
-  // the server's news of it, which comes the long way round.
+  // the server's news of it, which comes the long way round. Each picture's
+  // drawn the moment its news arrives, not at the next turn, and the phone's
+  // told once it's on its way to the screen, so that none ever queue up.
   let hear = null; // the game's own messages
   let nearAt = -1e9;
-  let drawing = null; // [channel, n] to say when it's been painted
+  let told = false; // the server knows it needn't send much
+  let shown = 0; // the last news drawn, and the last that was heard
+  let heard = 0;
+  let going = false; // one's on its way to the screen
+  let more = false; // and there's newer news already
+  let flashUntil = 0; // the delay test (cast.js)
+  const isNear = () => performance.now() - nearAt < 300;
+
   function near(channel, data) {
     const m = JSON.parse(data);
+    if (m.n <= heard) return; // overtaken on the way
+    const first = heard;
+    heard = m.n;
+    if (!isNear()) { size = Math.max(size, 2); sizeUp.length = 0; }
     nearAt = performance.now();
-    painted(); // the one before, if it never got to be painted
-    drawing = [channel, m.n];
-    if (hear) hear({ t: 'state', s: m.s, e: m.e, near: true });
+    if (m.flash) flashUntil = nearAt + 150;
+    if (!told && send) { told = true; send({ t: 'video', on: true }); }
+    // What happened is sent again until it's known to have got here.
+    if (hear && m.s) hear({ t: 'state', s: m.s, e: m.e.filter(([n]) => n > first).map(([, e]) => e), near: true });
+    if (going) more = true;
+    else putUp(channel);
   }
-  function painted() {
-    if (!drawing) return;
-    const [channel, n] = drawing;
-    drawing = null;
-    if (channel.readyState === 'open') channel.send(String(n));
+  function putUp(channel) {
+    going = true;
+    more = false;
+    const at = performance.now();
+    const n = heard;
+    draw(at);
+    const cost = ++shown % 10 === 0 ? sizeFor(at) : 0;
+    refresh(() => {
+      if (channel.readyState === 'open') channel.send(`${n} ${Math.round(SIZES[size] * 100)} ${Math.round(cost)}`);
+      going = false;
+      if (more && channel.readyState === 'open') putUp(channel);
+    });
+  }
+
+  // Drawing only asks for a picture: a slow TV may not have made it for a while
+  // yet. Reading a pixel back waits until it has, so that's how long it takes.
+  const sizeUp = [];
+  let probe = null;
+  let roomSince = 0;
+  function sizeFor(at) {
+    if (!painting) return 0;
+    if (!probe) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1;
+      probe = c.getContext('2d');
+    }
+    probe.drawImage(painting.canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+    probe.getImageData(0, 0, 1, 1);
+    const now = performance.now();
+    sizeUp.push(now - at);
+    if (sizeUp.length < 3) return now - at;
+    const typical = sizeUp.splice(0).sort((a, b) => a - b)[1];
+    if (typical > 10) roomSince = now;
+    if (typical > 24 && size < SIZES.length - 1) size++;
+    else if (now - roomSince > STEADY && size > 1) { size--; roomSince = now; }
+    return typical;
+  }
+  /** A big white spot, for the delay test. */
+  function blot(x) {
+    const { width, height } = x.canvas;
+    x.save();
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalAlpha = 1;
+    x.fillStyle = '#fff';
+    x.beginPath();
+    x.arc(width / 2, height / 2, height * 0.3, 0, Math.PI * 2);
+    x.fill();
+    x.restore();
   }
 
   // The server's told how far along this is, so it can hold back when the TV
@@ -333,9 +406,11 @@
   window.BoxerTv = {
     pace,
     backdrop,
+    /** Drawing straight from the phone's news: show things where they are, without easing them there. */
+    near: isNear,
     /** More than one player looking at this TV. */
     shared: () => keys.size > 1,
-    open(fn, onMessage) { send = fn; hear = onMessage; got = 0; watch(); if (showing) send({ t: 'video', on: true }); },
+    open(fn, onMessage) { send = fn; hear = onMessage; got = 0; watch(); told = false; if (showing) send({ t: 'video', on: true }); },
     close() { send = null; clearTimeout(again); home(); },
     /** Messages only a TV gets. True if there's nothing more to do with this one. */
     message(m) {
@@ -347,7 +422,7 @@
       if (m.t === 'watching') { if (m.missing.length) again = setTimeout(watch, 3000); return true; }
       if (m.t === 'state' && !m.near) {
         received();
-        if (!m.last && performance.now() - nearAt < 1000) return true;
+        if (!m.last && isNear()) return true;
       }
       if (m.t !== 'state') $('tv-paused').hidden = true;
       if (m.t === 'room') { m.host = false; m.you = -1; } // whose room it is, not "yours"

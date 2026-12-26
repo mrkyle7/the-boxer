@@ -59,10 +59,12 @@
 
   // How the picture gets there, best first. An older Chromecast decodes this
   // video with its processor, not a chip, and one that can't keep up doesn't
-  // miss pictures: it shows them later and later (three seconds, on Kyle's). So
-  // it starts small, goes down as soon as it's late, starting afresh to be rid
-  // of what's piled up, and goes up only with time to spare. Last of all, the
-  // TV's sent the game itself, tick by tick, and draws it. What a TV's best at
+  // miss pictures: it shows them later and later (three seconds, on Kyle's). And
+  // even when it does keep up, Kyle found it a second behind. So the last kind
+  // isn't video: the TV's sent the game itself, tick by tick, and draws it. A TV
+  // with no chip gets that as soon as it says so, if this phone runs the game.
+  // Otherwise it starts small, goes down when it's late, starting afresh to be
+  // rid of what's piled up, and goes up only with time to spare. What a TV's best at
   // is remembered, and tapping the small print on the phone tries the next.
   const KINDS = [
     { w: 1024, h: 576, fps: 60, bits: 6000 },
@@ -80,7 +82,7 @@
   let easy = 0; // and that it has, with time to spare
   let reports = 0; // since this kind started
 
-  const memory = () => `boxer-tv-${session ? session.getCastDevice().friendlyName : ''}`;
+  const memory = () => `boxer-tv2-${session ? session.getCastDevice().friendlyName : ''}`;
   function remember() {
     try { localStorage.setItem(memory(), JSON.stringify({ kind, best, chosen })); } catch { /* never mind */ }
   }
@@ -103,6 +105,7 @@
   let streaming = false; // the TV's showing it
   let shared = false; // with other players looking at the same TV
   let paintedAt = 0;
+  let stateAt = -1e9; // when this phone last ran a tick of the game itself
 
   function stopVideo() {
     streaming = false;
@@ -171,12 +174,22 @@
   /** No video: the game itself, if this phone's running it (peer.js), for the TV to draw. */
   function startNews() {
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    const mine = link = { pc, ctx: null, sound: null, timer: 0, early: [], news: pc.createDataChannel('news'), events: [], sent: 0, drawn: 0, at: new Map(), lag: null, last: 0 };
+    const mine = link = { pc, ctx: null, sound: null, timer: 0, early: [], news: pc.createDataChannel('news', { ordered: false, maxRetransmits: 0 }), events: [], sent: 0, drawn: 0, at: new Map(), last: 0, lags: [], since: 0 };
     mine.news.onmessage = (e) => { // how many it's drawn
-      mine.drawn = Number(e.data) || 0;
-      const at = mine.at.get(mine.drawn);
-      if (at) mine.lag = Math.round(performance.now() - at);
-      mine.at.forEach((_, n) => { if (n <= mine.drawn) mine.at.delete(n); });
+      const [n, size, cost] = String(e.data).split(' ').map(Number);
+      const now = performance.now();
+      if (!(n > mine.drawn)) return;
+      mine.drawn = n;
+      mine.events = mine.events.filter(([k]) => k > n);
+      if (cost) mine.cost = cost;
+      if (mine.at.has(n)) mine.lags.push(now - mine.at.get(n));
+      mine.at.forEach((_, k) => { if (k <= n) mine.at.delete(k); });
+      if (now - mine.since < 1000) return;
+      const lags = mine.lags.splice(0).sort((a, b) => a - b);
+      if (now - mine.since < 2000 && lags.length) {
+        pace(`drawn by the TV, ${lags.length} fps · ${size}% size · ${Math.round(lags[lags.length >> 1])} ms late, at worst ${Math.round(lags[lags.length - 1])} (drawing ${mine.cost || '?'})`);
+      }
+      mine.since = now;
     };
     offer(mine);
   }
@@ -221,6 +234,11 @@
     const slow = !tv.by || /ffmpeg|vpx|dav1d|libgav1|openh264/i.test(tv.by); // no chip for it, as far as is known
     pace(`${tv.fps}/${sent} fps · ${tv.w}x${tv.h} · ${lag} ms late (phone ${encode}, decoding ${tv.decode}, TV ${tv.ms}) · ${tv.missed} missed · ${tv.by || '?'}${tv.chrome ? ` ${tv.chrome}` : ''}`);
     if (performance.now() - paintedAt > 200 || ++reports < 4) return; // between games, or only just started
+    if (!chosen && tv.by && slow && performance.now() - stateAt < 1000) {
+      best = KINDS.length - 1;
+      change(best);
+      return;
+    }
     const { fps } = KINDS[kind];
     const bad = lag > LATE || tv.missed > sent * 0.12 || tv.fps < sent * 0.8;
     late = bad ? late + 1 : 0;
@@ -254,15 +272,68 @@
 
   /** How the TV's doing, in small print: worth knowing when it looks slow. */
   function pace(text) {
-    document.querySelectorAll('[data-tv-pace]').forEach((e) => { e.textContent = `TV: ${text} · picture ${kind + 1} of ${KINDS.length}, tap to change`; });
+    document.querySelectorAll('[data-tv-pace]').forEach((e) => { e.textContent = `TV: ${text}${tested} · picture ${kind + 1} of ${KINDS.length}, tap to change`; });
   }
 
   document.querySelectorAll('[data-tv-pace]').forEach((e) => e.addEventListener('click', () => {
     if (!link) return;
     chosen = true;
+    tested = '';
     change((kind + 1) % KINDS.length);
     pace('changing…');
   }));
+
+  // How long it really takes, TV and all, which nothing here can see: the TV
+  // shows a white spot in a steady beat, and the player taps along with it.
+  const BEAT = 1400;
+  const BEATS = 9;
+  const test = document.getElementById('tvTest');
+  let tested = '';
+  let flashUntil = 0;
+  let beats = null; // when each spot was sent
+  let taps = [];
+  let beating = null;
+  function blot(x) {
+    const { width, height } = x.canvas;
+    x.fillStyle = '#fff';
+    x.beginPath();
+    x.arc(width / 2, height / 2, height * 0.3, 0, Math.PI * 2);
+    x.fill();
+  }
+  function say(text) { document.getElementById('tvTestSay').textContent = text; }
+  function endTest() {
+    clearInterval(beating);
+    beating = null;
+    beats = null;
+  }
+  function startTest() {
+    if (!link) return;
+    endTest();
+    beats = [];
+    taps = [];
+    say('Watch the TV. Tap here in time with the white spot.');
+    test.showModal();
+    beating = setInterval(() => {
+      const now = performance.now();
+      if (beats.length < BEATS) { beats.push(now); flashUntil = now + 150; return; }
+      const middle = taps.sort((a, b) => a - b)[taps.length >> 1];
+      endTest();
+      if (taps.length < 3) { say('Not enough taps to tell. Close this and try again.'); return; }
+      tested = ` · you saw it ${(middle / 1000).toFixed(2)} s late`;
+      say(`About ${(middle / 1000).toFixed(2)} seconds from your phone to your eyes.`);
+    }, BEAT);
+  }
+  if (test) {
+    document.getElementById('tvTestPad').addEventListener('pointerdown', () => {
+      // The first few are for finding the beat.
+      if (!beats || beats.length < 4) return;
+      const after = performance.now() - beats[beats.length - 1];
+      taps.push(after > BEAT - 200 ? after - BEAT : after); // a hair early is early, not very late
+    });
+    document.getElementById('tvTestClose').addEventListener('click', () => test.close());
+    test.addEventListener('close', endTest);
+  }
+  document.querySelectorAll('[data-tv-test]').forEach((e) => e.addEventListener('click', startTest));
 
   function connected(to) {
     session = to;
@@ -295,7 +366,7 @@
     connected: () => Boolean(session),
     showing: () => showing,
     playing,
-    pace: ({ fps, size, lag }) => pace(link && link.news && link.lag !== null ? `drawn by the TV, ${fps} fps · ${size}% size · ${link.lag} ms late` : `${fps} fps · ${size}% size · ${lag} ms behind`),
+    pace: ({ fps, size, lag }) => pace(`${fps} fps · ${size}% size · ${lag} ms behind`),
     /** Whether the TV's showing this phone's own drawing of the game (so it must be drawn, though not here). */
     streaming: () => showing && streaming,
     shared: () => showing && streaming && shared,
@@ -310,21 +381,23 @@
       link.due = Math.max(link.due + each, now);
       const { canvas: picture } = link.ctx;
       link.ctx.drawImage(canvas, 0, 0, picture.width, picture.height);
+      if (now < flashUntil) blot(link.ctx);
       link.track.requestFrame();
     },
     /** Each tick of a game this phone has first: for a TV that's drawing it. */
     state(s, events) {
+      const now = performance.now();
+      stateAt = now;
       if (!link || !link.news) return;
       const { news } = link;
-      link.events.push(...events);
+      for (const e of events) link.events.push([link.sent + 1, e]); // sent until it's had them
       if (link.events.length > 200) link.events.splice(0, link.events.length - 200);
-      const now = performance.now();
-      // 30 a second, and no more than a few it hasn't drawn yet.
-      if (news.readyState !== 'open' || now - link.last < 28 || link.sent - link.drawn >= 4) return;
+      // 30 a second, and never more than one waiting behind the one it's
+      // drawing (unless that one's been lost).
+      if (news.readyState !== 'open' || now - link.last < 28 || (link.sent - link.drawn >= 2 && now - link.last < 150)) return;
       link.last = now;
       link.at.set(++link.sent, now);
-      news.send(JSON.stringify({ n: link.sent, s, e: link.events }));
-      link.events = [];
+      news.send(JSON.stringify({ n: link.sent, s, e: link.events, ...(now < flashUntil ? { flash: 1 } : {}) }));
     },
     /** Where the sound goes: the TV, or this phone's speaker. */
     speaker: (ac) => (showing && streaming && link && link.sound && link.sound.context === ac ? link.sound : ac.destination),

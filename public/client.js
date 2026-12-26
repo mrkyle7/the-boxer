@@ -5799,7 +5799,7 @@
     const ticksSince = Math.min(2, ((now - snapAt) / 1000) * G.TICK_RATE);
     snap.fighters.forEach((f, i) => {
       const d = display[i];
-      const k = stopped ? 0 : 1 - Math.exp(-dt * 30);
+      const k = stopped ? 0 : onTv && onTv.near() ? 1 : 1 - Math.exp(-dt * 30);
       const was = { x: d.x, y: d.y, z: d.z || 0 };
       if (Math.abs(f.x - d.x) > 200 || Math.abs((f.y || 0) - d.y) > 200) { d.x = f.x; d.y = f.y || 0; }
       d.x += (f.x - d.x) * k;

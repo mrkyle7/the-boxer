@@ -177,6 +177,7 @@
           <p>Playing on <b data-tv-name></b></p>
           <p class="how">Watch the TV: this is your controller.</p>
           <button type="button" class="how pace" data-tv-pace></button>
+          <button type="button" class="how pace" data-tv-test>Test the delay</button>
         </div>
         <div id="result" class="result" hidden>
           <h2 id="result-title"></h2>
@@ -233,6 +234,7 @@
           <p>Playing on <b data-tv-name></b></p>
           <p class="how">Watch the TV: this is your controller.</p>
           <button type="button" class="how pace" data-tv-pace></button>
+          <button type="button" class="how pace" data-tv-test>Test the delay</button>
         </div>
         <div id="adv-result" class="result" hidden>
           <h2 id="adv-result-title"></h2>
@@ -297,6 +299,12 @@
         <li>Then reload this page and try again.</li>
       </ul>
       <button class="btn btn-primary" id="noTvClose" type="button">OK</button>
+    </dialog>
+
+    <!-- How late the TV's picture really is (cast.js). -->
+    <dialog id="tvTest" aria-labelledby="tvTestSay">
+      <button type="button" id="tvTestPad"><span id="tvTestSay" aria-live="polite"></span></button>
+      <button class="btn btn-primary" id="tvTestClose" type="button">Close</button>
     </dialog>
   </main>
 

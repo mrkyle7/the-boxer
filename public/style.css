@@ -431,9 +431,11 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .castbutton[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 .castbutton[aria-pressed="true"] .fill { display: inline; }
 
-#noTv { width: min(440px, calc(100vw - 32px)); padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
-#noTv::backdrop { background: rgba(5, 7, 12, 0.7); }
+#noTv, #tvTest { width: min(440px, calc(100vw - 32px)); padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+#noTv::backdrop, #tvTest::backdrop { background: rgba(5, 7, 12, 0.7); }
 #noTv ul { padding-left: 1.2em; color: var(--muted); line-height: 1.5; }
+#tvTestPad { display: block; width: 100%; height: 50vh; margin-bottom: 16px; padding: 16px; border: 2px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 20px; touch-action: manipulation; }
+#tvTestPad:active { background: var(--line); }
 
 /* The game's on the TV, so the phone is all buttons. */
 .ontv { display: none; }
