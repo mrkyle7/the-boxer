@@ -13,7 +13,8 @@
   const BOXER_SCALE = 0.47; // a ring-sized boxer, shrunk to fit the platforms
   const $ = (id) => document.getElementById(id);
   const canvas = $('adv-canvas');
-  let ctx = canvas.getContext('2d'); // swapped for a moment while a creature is drawn as a sprite
+  const screen = canvas.getContext('2d');
+  let ctx = screen; // swapped for a moment while a creature is drawn as a sprite
   const art = () => window.BoxerArt;
   const play = (name, ...args) => {
     const s = art() && art().sound;
@@ -5095,6 +5096,7 @@
   let lastFrame = performance.now();
 
   function resize() {
+    if (window.BoxerCast.pen()) return window.BoxerCast.scale;
     const dpr = window.BoxerPerf ? window.BoxerPerf.ratio(window.devicePixelRatio) : Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
       canvas.width = Math.round(W * dpr);
@@ -5121,6 +5123,10 @@
       banner = null;
       return;
     }
+    if (!window.BoxerCast.ready()) return; // the TV's still busy with the last one
+    // For a TV that's sent ready-made pieces it's drawn with those (pieces.js).
+    ctx = window.BoxerCast.begin(W, H) || screen;
+    coopArt.use(ctx);
     // While a big blow holds the picture, it's drawn from the news of that moment.
     const live = snap;
     const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.level === stopSnap.level && snap.players.length === stopSnap.players.length;
@@ -5145,7 +5151,7 @@
       return;
     }
     const s = snap;
-    const prompt = window.BoxerTv && window.BoxerTv.near(); // on a TV, every bit of delay counts
+    const prompt = window.BoxerTv ? window.BoxerTv.near() : !!window.BoxerCast.pen(); // on a TV, every bit of delay counts
     const k = stopped ? 0 : prompt ? 1 : 1 - Math.exp(-dt * 30);
     if (!stopped) cam += (s.camX - cam) * (1 - Math.exp(-dt * (prompt ? 40 : 12)));
     const ticksSince = Math.min(2, ((now - snapAt) / 1000) * A.TICK_RATE);

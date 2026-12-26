@@ -16,7 +16,8 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $('canvas');
   // Swapped for the adventure canvas while it borrows drawFighter (BoxerArt).
-  let ctx = canvas.getContext('2d');
+  const screen = canvas.getContext('2d');
+  let ctx = screen;
 
   const PALETTE = [
     { glove: '#e03a3e', gloveDark: '#9e1e24', trunks: '#c9262c', trim: '#ffffff', skin: '#e0ac86', skinDark: '#b98262', hair: '#2a1a12', name: '#ff6f73' },
@@ -2558,7 +2559,7 @@
       return;
     }
     const plain = !FX.fine();
-    if (onTv || (plain && crowdHype < 0.01 && backRopes.every((r) => r.still()))) {
+    if (onTv || TV.pen() || (plain && crowdHype < 0.01 && backRopes.every((r) => r.still()))) {
       // An older machine, and nothing going on (or a TV, any time): the whole hall is one picture.
       layer('sideAll', '', () => {
         drawSideBack();
@@ -2915,7 +2916,7 @@
         ctx.fill();
       }
     };
-    if (onTv || (!FX.fine() && crowdHype < 0.01 && ringRopes.every((r) => r.still()))) {
+    if (onTv || TV.pen() || (!FX.fine() && crowdHype < 0.01 && ringRopes.every((r) => r.still()))) {
       layer('ringAll', layout, () => {
         paintCrowd();
         drawRingFront();
@@ -5718,6 +5719,7 @@
   let curDpr = 1; // the pixel ratio this frame is drawn at
 
   function resize() {
+    if (TV.pen()) return TV.scale;
     const dpr = window.BoxerPerf ? window.BoxerPerf.ratio(window.devicePixelRatio) : Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
       canvas.width = Math.round(W * dpr);
@@ -5754,6 +5756,11 @@
 
   function frame(now) {
     if (direct) direct.run(now);
+    if (TV.streaming() && fighting()) {
+      if (!TV.ready()) { requestAnimationFrame(frame); return; } // the TV's still busy with the last one
+      chooseLayout();
+      ctx = TV.begin(W, H) || screen;
+    } else ctx = screen;
     // While a heavy blow holds the picture, it's drawn from the news of that moment.
     const live = snap;
     const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.mode === stopSnap.mode && snap.fighters.length === stopSnap.fighters.length;
@@ -5799,7 +5806,7 @@
     const ticksSince = Math.min(2, ((now - snapAt) / 1000) * G.TICK_RATE);
     snap.fighters.forEach((f, i) => {
       const d = display[i];
-      const k = stopped ? 0 : onTv && onTv.near() ? 1 : 1 - Math.exp(-dt * 30);
+      const k = stopped ? 0 : (onTv ? onTv.near() : TV.pen()) ? 1 : 1 - Math.exp(-dt * 30);
       const was = { x: d.x, y: d.y, z: d.z || 0 };
       if (Math.abs(f.x - d.x) > 200 || Math.abs((f.y || 0) - d.y) > 200) { d.x = f.x; d.y = f.y || 0; }
       d.x += (f.x - d.x) * k;

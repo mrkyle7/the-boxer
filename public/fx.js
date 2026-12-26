@@ -661,6 +661,7 @@
   // Textured things are painted once and then copied, like the scenery. The
   // ones used longest ago make way for new ones, whose canvases they pass on.
   const pictures = new Map();
+  let stamps = 0;
   const MOST = 96;
   // Words painted before their lettering had loaded are painted again.
   if (root.document && root.document.fonts) root.document.fonts.addEventListener('loadingdone', () => pictures.clear());
@@ -679,6 +680,7 @@
     p.width = w; // (which wipes it, too)
     p.height = h;
     properly(() => draw(p.getContext('2d')));
+    p.stamp = ++stamps; // it may be an old one used again: pieces.js needs to know
     pictures.set(key, p);
     return p;
   }
@@ -768,6 +770,8 @@
     properly(() => o.draw(x, x0, x0 + PIECE + 2 / dpr));
     const p = { c, dpr, top };
     pieces.set(`${o.key}|${n}`, p);
+    const pen = root.BoxerCast && root.BoxerCast.pen();
+    if (pen) pen.keep(c); // on its way to the TV before it's in sight
     return p;
   }
   /** Lets go of the last level's scenery. */
