@@ -1451,6 +1451,7 @@
 
   // Signed in to Cheetah Moon: fight under that name. Otherwise offer to.
   fetch('/api/me').then((r) => r.json()).then((me) => {
+    if (me.version) document.getElementById('version').textContent = `v${me.version}`;
     const account = $('account');
     account.textContent = '';
     if (me.signedIn) {

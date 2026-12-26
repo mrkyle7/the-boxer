@@ -13,6 +13,8 @@ const { createSaves, playerKey } = require('./saves.js');
 const { createAuth } = require('./auth');
 const Bot = require('./bot');
 
+const VERSION = require('./package.json').version; // shown small in the footer
+
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 // Snapshots go out every tick (60 Hz): about 2 KB each in an adventure, less
@@ -528,8 +530,8 @@ async function serveMe(auth, req, res) {
   const player = await auth.player(req);
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(player
-    ? { signedIn: true, name: cleanName(player.name) }
-    : { signedIn: false, loginUrl: auth.loginUrl() }));
+    ? { signedIn: true, name: cleanName(player.name), version: VERSION }
+    : { signedIn: false, loginUrl: auth.loginUrl(), version: VERSION }));
 }
 
 /** The leaderboard, for anyone to see. */

@@ -1,6 +1,6 @@
 {
   "name": "the-boxer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Two boxers fight live over the internet.",
   "main": "server.js",
   "scripts": {
