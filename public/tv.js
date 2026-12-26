@@ -42,7 +42,7 @@
   // down a size if it can't keep that up, unless that turns out not to help.
   // Only one with plenty of time to spare tries a bigger size, and then 60.
 
-  const SIZES = [0.8, 0.65, 0.5, 0.4, 0.3]; // of 1000 x 560
+  const SIZES = [0.8, 0.65, 0.5, 0.4]; // of 1000 x 560
   const LOOK = 15; // pictures drawn before a decision
   const STEADY = 8000; // ms with time to spare before trying for more
   let size = 1;
@@ -189,6 +189,10 @@
   video.autoplay = true;
   video.playsInline = true;
   video.muted = true; // the sound comes separately, so the picture never waits for it
+  // Or whole pictures, one at a time (see `arrived`).
+  const board = document.createElement('canvas');
+  board.id = 'tv-still';
+  const chalk = board.getContext('bitmaprenderer');
   const speaker = new Audio();
   speaker.autoplay = true;
 
@@ -196,6 +200,7 @@
     if (showing === on) return;
     showing = on;
     document.body.classList.toggle('video', on);
+    document.body.classList.toggle('stills', on && !!pc && !!pc.stills);
     if (send) send({ t: 'video', on });
     if (from) say(from, { type: 'video', on });
   }
@@ -224,7 +229,7 @@
     setTimeout(() => { if (from && !pc) say(from, { type: 'want', shared: keys.size > 1, again: true }); }, 3000);
   }
 
-  function answer(sdp, draw) {
+  function answer(sdp, draw, stills) {
     hangUp();
     const to = from;
     const mine = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -250,6 +255,16 @@
       .then((a) => mine.setLocalDescription(a))
       .then(() => { if (pc === mine) say(to, { type: 'answer', sdp: mine.localDescription.sdp }); })
       .catch(() => { if (pc === mine) failed(); });
+    if (stills) {
+      mine.stills = { heard: 0, up: 0, next: null, busy: false, at: performance.now() };
+      mine.ondatachannel = (e) => {
+        e.channel.binaryType = 'arraybuffer';
+        e.channel.onmessage = (m) => { if (pc === mine) arrived(mine, e.channel, m.data); };
+      };
+      // There are a few a second even between games.
+      statsTimer = setInterval(() => { if (performance.now() - mine.stills.at > (showing ? 4000 : 12000)) failed(); }, 1000);
+      return;
+    }
     if (draw) {
       mine.ondatachannel = (e) => { e.channel.onmessage = (m) => { if (pc === mine) near(e.channel, m.data); }; };
       return;
@@ -305,6 +320,42 @@
       });
       if (showing ? still >= 4 : ++waits >= 12) failed();
     }), 1000);
+  }
+
+  // Each picture whole, as a JPEG with its number in front. It's unpacked off to
+  // one side and handed straight to the screen, so there's next to nothing for
+  // this page to do. One that's overtaken is never shown.
+  function arrived(mine, channel, data) {
+    const s = mine.stills;
+    const n = new DataView(data).getUint32(0);
+    s.at = performance.now();
+    if (n <= s.heard) return;
+    s.heard = n;
+    s.next = [n, data];
+    if (!s.busy) unpack(mine, channel);
+  }
+  function unpack(mine, channel) {
+    const s = mine.stills;
+    const [n, data] = s.next;
+    s.next = null;
+    s.busy = true;
+    const began = performance.now();
+    const done = () => {
+      s.busy = false;
+      if (s.next && pc === mine) unpack(mine, channel);
+    };
+    createImageBitmap(new Blob([new Uint8Array(data, 4)], { type: 'image/jpeg' })).then((picture) => {
+      if (pc !== mine) { picture.close(); return; }
+      const took = Math.round(performance.now() - began);
+      if (board.width !== picture.width || board.height !== picture.height) {
+        board.width = picture.width;
+        board.height = picture.height;
+      }
+      chalk.transferFromImageBitmap(picture);
+      show(true);
+      refresh(() => { if (channel.readyState === 'open') channel.send(`${n} ${took}`); });
+      done();
+    }).catch(done);
   }
 
   // Sent the game itself by the phone that's running it: drawn from that, not
@@ -368,7 +419,7 @@
     if (sizeUp.length < 3) return now - at;
     const typical = sizeUp.splice(0).sort((a, b) => a - b)[1];
     if (typical > 10) roomSince = now;
-    if (typical > 24 && size < SIZES.length - 1) size++;
+    if (typical > 24 && size < 2) size++; // smaller than half is no quicker, only blurrier
     else if (now - roomSince > STEADY && size > 1) { size--; roomSince = now; }
     return typical;
   }
@@ -452,6 +503,7 @@
     app.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
     app.prepend($('tv-home'));
     app.prepend(video);
+    app.prepend(board);
     document.body.prepend(app);
     // Its own scripts, in order (not the site's, like break.js).
     page.querySelectorAll('body script[src]').forEach((s) => {
@@ -476,7 +528,7 @@
       keys.set(event.senderId, m.key);
       watch();
     } else if (event.senderId !== from) return;
-    else if (m.type === 'offer') answer(m.sdp, m.draw);
+    else if (m.type === 'offer') answer(m.sdp, m.draw, m.stills);
     else if (m.type === 'ice' && pc) {
       if (pc.early) pc.early.push(m.candidate);
       else pc.addIceCandidate(m.candidate).catch(() => {});

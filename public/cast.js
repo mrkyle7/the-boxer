@@ -2,7 +2,7 @@
 // game and becomes its controller. It gives the TV (tv.html, tv.js) a key that
 // lets it watch this phone's game (see "TVs" in server.js), and sends it the
 // picture and the sound as live video, straight across the Wi-Fi (WebRTC):
-// Chromecasts are good at showing video and very slow at drawing. If the video
+// Chromecasts are good at showing pictures and very slow at drawing. If it
 // can't get through, the TV draws the game itself.
 //
 // Over Cast:  phone → TV  { type: 'watch', key }, { type: 'offer', sdp }, { type: 'ice', candidate }
@@ -60,9 +60,11 @@
   // How the picture gets there, best first. An older Chromecast decodes this
   // video with its processor, not a chip, and one that can't keep up doesn't
   // miss pictures: it shows them later and later (three seconds, on Kyle's). And
-  // even when it does keep up, Kyle found it a second behind. So the last kind
-  // isn't video: the TV's sent the game itself, tick by tick, and draws it. A TV
-  // with no chip gets that as soon as it says so, if this phone runs the game.
+  // even when it does keep up, Kyle found it a second behind. So a TV
+  // with no chip for it gets stills as soon as it says so: each picture sent
+  // whole, as a JPEG, and put up the moment it comes, with nothing in between to
+  // hold it back. Last of all, the TV's sent the game itself, tick by tick, and
+  // draws it, which took Kyle's 180 ms a picture, however small.
   // Otherwise it starts small, goes down when it's late, starting afresh to be
   // rid of what's piled up, and goes up only with time to spare. What a TV's best at
   // is remembered, and tapping the small print on the phone tries the next.
@@ -71,8 +73,10 @@
     { w: 640, h: 360, fps: 60, bits: 2500 },
     { w: 640, h: 360, fps: 30, bits: 1500 },
     { w: 480, h: 270, fps: 30, bits: 900 },
+    { stills: true },
     { draw: true },
   ];
+  const STILLS = 4;
   const FIRST = 2;
   const LATE = 300; // ms from the phone to the screen that's too long
   let kind = FIRST;
@@ -82,7 +86,7 @@
   let easy = 0; // and that it has, with time to spare
   let reports = 0; // since this kind started
 
-  const memory = () => `boxer-tv2-${session ? session.getCastDevice().friendlyName : ''}`;
+  const memory = () => `boxer-tv3-${session ? session.getCastDevice().friendlyName : ''}`;
   function remember() {
     try { localStorage.setItem(memory(), JSON.stringify({ kind, best, chosen })); } catch { /* never mind */ }
   }
@@ -105,13 +109,13 @@
   let streaming = false; // the TV's showing it
   let shared = false; // with other players looking at the same TV
   let paintedAt = 0;
-  let stateAt = -1e9; // when this phone last ran a tick of the game itself
 
   function stopVideo() {
     streaming = false;
     if (!link) return;
     clearInterval(link.timer);
     link.pc.close();
+    if (link.stills) link.stills.worker.terminate();
     link = null;
     late = 0;
     easy = 0;
@@ -121,7 +125,8 @@
   async function startVideo() {
     stopVideo();
     if (!window.RTCPeerConnection || !HTMLCanvasElement.prototype.captureStream) return;
-    if (KINDS[kind].draw) { startNews(); return; }
+    if (KINDS[kind].draw || (KINDS[kind].stills && !(window.OffscreenCanvas && window.Worker))) { startNews(); return; }
+    if (KINDS[kind].stills) { startStills(); return; }
     const picture = document.createElement('canvas');
     picture.width = KINDS[kind].w;
     picture.height = KINDS[kind].h;
@@ -152,13 +157,16 @@
       const h264 = (c) => c.mimeType.toLowerCase() === 'video/h264';
       video.setCodecPreferences([...can.codecs.filter(h264), ...can.codecs.filter((c) => !h264(c))]);
     }
-    const ac = window.BoxerArt && window.BoxerArt.sound.context();
-    if (ac) {
-      // In a stream of its own, so the picture never waits for it.
-      mine.sound = ac.createMediaStreamDestination();
-      pc.addTransceiver(mine.sound.stream.getAudioTracks()[0], { direction: 'sendonly', streams: [mine.sound.stream] });
-    }
+    addSound(mine);
     offer(mine);
+  }
+
+  function addSound(mine) {
+    const ac = window.BoxerArt && window.BoxerArt.sound.context();
+    if (!ac) return;
+    // In a stream of its own, so the picture never waits for it.
+    mine.sound = ac.createMediaStreamDestination();
+    mine.pc.addTransceiver(mine.sound.stream.getAudioTracks()[0], { direction: 'sendonly', streams: [mine.sound.stream] });
   }
 
   async function offer(mine) {
@@ -167,7 +175,7 @@
     pc.onconnectionstatechange = () => { if (link === mine && pc.connectionState === 'failed') stopVideo(); };
     try {
       await pc.setLocalDescription(await pc.createOffer());
-      if (link === mine) tell({ type: 'offer', sdp: pc.localDescription.sdp, draw: !!mine.news });
+      if (link === mine) tell({ type: 'offer', sdp: pc.localDescription.sdp, draw: !!mine.news, stills: !!mine.stills });
     } catch { if (link === mine) stopVideo(); }
   }
 
@@ -194,6 +202,88 @@
     offer(mine);
   }
 
+  // Stills, smallest first. It starts in the middle, and takes the biggest the
+  // TV and the Wi-Fi keep up with, then twice as many of them.
+  const STEPS = [
+    { w: 480, h: 270, fps: 30 },
+    { w: 640, h: 360, fps: 30 },
+    { w: 800, h: 450, fps: 30 },
+    { w: 960, h: 540, fps: 30 },
+    { w: 960, h: 540, fps: 60 },
+  ];
+  const QUALITY = 0.7;
+  let step = 1;
+  let highest = STEPS.length - 1; // it couldn't keep up with more than this
+
+  /** Each picture sent whole, over a channel that never waits for one that's lost. */
+  function startStills() {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    const channel = pc.createDataChannel('stills', { ordered: false, maxRetransmits: 0 });
+    const canvas = new OffscreenCanvas(STEPS[step].w, STEPS[step].h);
+    const worker = new Worker('stills.js');
+    const stills = { worker, channel, sent: 0, drawn: 0, at: new Map(), last: 0, due: 0, lags: [], bytes: 0, encode: 0, since: performance.now(), poor: 0, good: 0 };
+    const mine = link = { pc, ctx: canvas.getContext('2d', { alpha: false }), sound: null, timer: 0, early: [], stills };
+    worker.onmessage = (e) => {
+      const { n, data } = e.data;
+      if (link !== mine || channel.readyState !== 'open') return;
+      stills.encode = performance.now() - (stills.at.get(n) || performance.now());
+      stills.bytes = data.byteLength;
+      try { channel.send(data); } catch { /* no room: the next will do */ }
+    };
+    channel.onmessage = (e) => { if (link === mine) putUp(stills, String(e.data).split(' ').map(Number)); };
+    // Something to show between games, as for the video.
+    mine.timer = setInterval(() => {
+      if (performance.now() - paintedAt < 400) return;
+      mine.ctx.fillStyle = '#0c1017';
+      mine.ctx.fillRect(0, 0, mine.ctx.canvas.width, mine.ctx.canvas.height);
+      still(mine);
+    }, 250);
+    addSound(mine);
+    offer(mine);
+  }
+  /** Is there any point in another picture yet? Never more than one waits behind the one going up. */
+  function roomForStill({ channel, sent, drawn, last }) {
+    return channel.readyState === 'open' && (sent - drawn < 2 || performance.now() - last > 150);
+  }
+  function still(mine) {
+    const { stills, ctx } = mine;
+    if (!roomForStill(stills)) return;
+    const { w, h } = STEPS[step];
+    const picture = ctx.canvas.transferToImageBitmap();
+    stills.last = performance.now();
+    stills.at.set(++stills.sent, stills.last);
+    stills.worker.postMessage({ n: stills.sent, picture, quality: QUALITY }, [picture]);
+    if (ctx.canvas.width !== w) { ctx.canvas.width = w; ctx.canvas.height = h; }
+  }
+  /** The TV's put one up. Once a second: say how it's going, and go up or down a size. */
+  function putUp(stills, [n, decode]) {
+    const now = performance.now();
+    if (!(n > stills.drawn)) return;
+    stills.drawn = n;
+    if (stills.at.has(n)) stills.lags.push(now - stills.at.get(n));
+    stills.at.forEach((_, k) => { if (k <= n) stills.at.delete(k); });
+    if (now - stills.since < 1000) return;
+    const lags = stills.lags.splice(0).sort((a, b) => a - b);
+    const long = now - stills.since;
+    stills.since = now;
+    const { w, h, fps } = STEPS[step];
+    if (long > 2000 || !lags.length || now - paintedAt > 200) return; // between games
+    const middle = Math.round(lags[lags.length >> 1]);
+    pace(`stills, ${lags.length} fps · ${w}x${h} · ${middle} ms late, at worst ${Math.round(lags[lags.length - 1])} (phone ${Math.round(stills.encode)}, TV ${decode}, ${Math.round(stills.bytes / 1024)} KB)`);
+    const enough = lags.length > 24;
+    stills.poor = !enough || middle > 110 ? stills.poor + 1 : 0;
+    stills.good = enough && middle < 70 ? stills.good + 1 : 0;
+    if (stills.poor >= 3 && step > 0) {
+      highest = --step;
+      stills.poor = 0;
+      stills.good = 0;
+    } else if (stills.good >= 4 && step < highest) {
+      step++;
+      stills.good = 0;
+    }
+    if (fps !== STEPS[step].fps) stills.due = 0;
+  }
+
   /** Full size from the first second, instead of small and blurry while it feels out how good the Wi-Fi is. */
   function quickStart(sdp) {
     const { bits } = KINDS[kind];
@@ -210,7 +300,7 @@
   }
 
   function answered(mine, sdp) {
-    mine.pc.setRemoteDescription({ type: 'answer', sdp: mine.news ? sdp : quickStart(sdp) }).then(() => {
+    mine.pc.setRemoteDescription({ type: 'answer', sdp: mine.track ? quickStart(sdp) : sdp }).then(() => {
       mine.early.forEach((c) => mine.pc.addIceCandidate(c).catch(() => {}));
       mine.early = null;
     }).catch(() => { if (link === mine) stopVideo(); });
@@ -219,7 +309,7 @@
   /** Once a second the TV says how its video's going: add this phone's side, show it, and go up or down. */
   async function report(tv) {
     const mine = link;
-    if (!mine || mine.news) return;
+    if (!mine || !mine.track) return;
     let now = null;
     (await mine.pc.getStats()).forEach((r) => {
       if (r.type === 'outbound-rtp' && (r.kind || r.mediaType) === 'video') now = r;
@@ -234,8 +324,8 @@
     const slow = !tv.by || /ffmpeg|vpx|dav1d|libgav1|openh264/i.test(tv.by); // no chip for it, as far as is known
     pace(`${tv.fps}/${sent} fps · ${tv.w}x${tv.h} · ${lag} ms late (phone ${encode}, decoding ${tv.decode}, TV ${tv.ms}) · ${tv.missed} missed · ${tv.by || '?'}${tv.chrome ? ` ${tv.chrome}` : ''}`);
     if (performance.now() - paintedAt > 200 || ++reports < 4) return; // between games, or only just started
-    if (!chosen && tv.by && slow && performance.now() - stateAt < 1000) {
-      best = KINDS.length - 1;
+    if (!chosen && tv.by && slow && window.OffscreenCanvas && window.Worker) {
+      best = STILLS;
       change(best);
       return;
     }
@@ -375,6 +465,15 @@
       if (!link || !link.ctx) return;
       const now = performance.now();
       paintedAt = now;
+      if (link.stills) {
+        const { stills, ctx } = link;
+        if (now < stills.due - 4 || !roomForStill(stills)) return;
+        stills.due = Math.max(stills.due + 1000 / STEPS[step].fps, now);
+        ctx.drawImage(canvas, 0, 0, ctx.canvas.width, ctx.canvas.height);
+        if (now < flashUntil) blot(ctx);
+        still(link);
+        return;
+      }
       // Phones can draw 90 or 120 a second: only as many as are wanted.
       const each = 1000 / KINDS[kind].fps;
       if (now < link.due - 4) return;
@@ -387,7 +486,6 @@
     /** Each tick of a game this phone has first: for a TV that's drawing it. */
     state(s, events) {
       const now = performance.now();
-      stateAt = now;
       if (!link || !link.news) return;
       const { news } = link;
       for (const e of events) link.events.push([link.sent + 1, e]); // sent until it's had them
