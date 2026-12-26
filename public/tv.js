@@ -7,8 +7,8 @@
 // server.js). This borrows the game's screens from index.html and runs its
 // scripts, which check window.BoxerTv and never send anything, so a change to
 // the game is on the TV as well. The picture of the game comes from the phone
-// as video when it can ("The phone's picture", below); until it does, or if it
-// won't, the TV draws it with those same scripts.
+// as video when this TV's up to it ("The phone's picture", below); until it does,
+// or if it isn't, the TV draws it with those same scripts.
 //
 // Chromecasts can be years behind: keep to plain, older JavaScript here.
 (function () {
@@ -72,6 +72,7 @@
   after.port1.onmessage = () => {
     const took = performance.now() - began;
     if (fresh) {
+      painted();
       busy += took;
       if (++pictures >= LOOK) judge();
     }
@@ -210,7 +211,7 @@
     setTimeout(() => { if (from && !pc) say(from, { type: 'want', shared: keys.size > 1, again: true }); }, 3000);
   }
 
-  function answer(sdp) {
+  function answer(sdp, draw) {
     hangUp();
     const to = from;
     const mine = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -235,16 +236,30 @@
       .then((a) => mine.setLocalDescription(a))
       .then(() => { if (pc === mine) say(to, { type: 'answer', sdp: mine.localDescription.sdp }); })
       .catch(() => { if (pc === mine) failed(); });
+    if (draw) {
+      mine.ondatachannel = (e) => { e.channel.onmessage = (m) => { if (pc === mine) near(e.channel, m.data); }; };
+      return;
+    }
     // It's on once there's really something to see. If it never comes, or
     // stops coming (even between games there are a few a second), it's off.
     let before = -1;
     let last = {};
     let wait = 0;
+    let behind = 0; // from being drawn on the phone to being on the screen, in ms
+    let soonest = Infinity;
     let still = 0;
     let waits = 0;
     const seen = (now, about) => {
       if (pc !== mine) return;
       if (about.receiveTime) wait = Math.round(about.expectedDisplayTime - about.receiveTime);
+      const whole = about.expectedDisplayTime - about.captureTime;
+      if (whole >= 0 && whole < 60000) behind = Math.round(whole);
+      else if (about.rtpTimestamp !== undefined) {
+        // Not told when it was drawn: how much later than the promptest one, then.
+        const late = about.expectedDisplayTime - about.rtpTimestamp / 90;
+        soonest = Math.min(soonest, late);
+        behind = Math.round(wait + late - soonest);
+      }
       video.requestVideoFrameCallback(seen);
     };
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(seen);
@@ -261,10 +276,13 @@
           return n > 0 ? Math.round((((r[total] || 0) - (last[total] || 0)) / n) * 1000) : 0;
         };
         const decode = per('totalDecodeTime', 'framesDecoded');
+        const ms = wait || per('jitterBufferDelay', 'jitterBufferEmittedCount') + decode;
         if (showing) {
           say(to, {
             type: 'doing', fps, w: video.videoWidth, h: video.videoHeight, decode,
-            ms: wait || per('jitterBufferDelay', 'jitterBufferEmittedCount') + decode, // from arriving to being on the screen
+            behind: behind || ms,
+            ms, // from arriving to being on the screen
+            chrome: (/Chrome\/(\d+)/.exec(navigator.userAgent) || [])[1],
             missed: (r.framesDropped || 0) - (last.framesDropped || 0), by: r.decoderImplementation,
           });
         }
@@ -273,6 +291,25 @@
       });
       if (showing ? still >= 4 : ++waits >= 12) failed();
     }), 1000);
+  }
+
+  // Sent the game itself by the phone that's running it: drawn from that, not
+  // the server's news of it, which comes the long way round.
+  let hear = null; // the game's own messages
+  let nearAt = -1e9;
+  let drawing = null; // [channel, n] to say when it's been painted
+  function near(channel, data) {
+    const m = JSON.parse(data);
+    nearAt = performance.now();
+    painted(); // the one before, if it never got to be painted
+    drawing = [channel, m.n];
+    if (hear) hear({ t: 'state', s: m.s, e: m.e, near: true });
+  }
+  function painted() {
+    if (!drawing) return;
+    const [channel, n] = drawing;
+    drawing = null;
+    if (channel.readyState === 'open') channel.send(String(n));
   }
 
   // The server's told how far along this is, so it can hold back when the TV
@@ -298,7 +335,7 @@
     backdrop,
     /** More than one player looking at this TV. */
     shared: () => keys.size > 1,
-    open(fn) { send = fn; got = 0; watch(); if (showing) send({ t: 'video', on: true }); },
+    open(fn, onMessage) { send = fn; hear = onMessage; got = 0; watch(); if (showing) send({ t: 'video', on: true }); },
     close() { send = null; clearTimeout(again); home(); },
     /** Messages only a TV gets. True if there's nothing more to do with this one. */
     message(m) {
@@ -308,7 +345,10 @@
       // A phone that has lost its connection may be back in a moment, and a
       // new one's key can get here first.
       if (m.t === 'watching') { if (m.missing.length) again = setTimeout(watch, 3000); return true; }
-      if (m.t === 'state') received();
+      if (m.t === 'state' && !m.near) {
+        received();
+        if (!m.last && performance.now() - nearAt < 1000) return true;
+      }
       if (m.t !== 'state') $('tv-paused').hidden = true;
       if (m.t === 'room') { m.host = false; m.you = -1; } // whose room it is, not "yours"
       return false;
@@ -361,7 +401,7 @@
       keys.set(event.senderId, m.key);
       watch();
     } else if (event.senderId !== from) return;
-    else if (m.type === 'offer') answer(m.sdp);
+    else if (m.type === 'offer') answer(m.sdp, m.draw);
     else if (m.type === 'ice' && pc) {
       if (pc.early) pc.early.push(m.candidate);
       else pc.addIceCandidate(m.candidate).catch(() => {});

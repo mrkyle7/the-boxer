@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const G = require('../public/game.js');
-const { createBot, botTick, LEVELS, CODE_POOL } = require('../bot.js');
+const { createBot, botTick, LEVELS, CODE_POOL } = require('../public/bot.js');
 
 /** A steady pseudo-random number (mulberry32): the same matches every run. */
 function seeded(seed) {

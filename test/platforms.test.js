@@ -88,7 +88,7 @@ test('run and jump: holding a direction carries you across through the jump', ()
   }
 });
 
-const Bot = require('../bot.js');
+const Bot = require('../public/bot.js');
 
 /** A hard bot chasing a sitting target up on a ledge: does it get there? */
 function botReaches(ledge, seed) {
