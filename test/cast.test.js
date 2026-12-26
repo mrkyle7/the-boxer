@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const WebSocket = require('ws');
 const { createServer, rooms } = require('../server.js');
+const Adventure = require('../public/adventure.js');
 const { createScores } = require('../scores.js');
 const { createSaves } = require('../saves.js');
 
@@ -175,6 +176,87 @@ test('a TV hears whose picture to ask for, and needs little from the server whil
     t.send({ t: 'video', on: false });
     await new Promise((r) => setTimeout(r, 800));
     assert.ok(had >= 10, `plenty to draw from, not ${had}`);
+  });
+});
+
+// Running ahead: casting on your own, the phone plays the game itself and the
+// server plays the same one along behind it.
+async function runAhead(p, options = {}) {
+  p.send({ t: 'adventure', solo: true, ahead: true, ...options });
+  const start = await p.next('start');
+  const g = Adventure.createGame(start.names, start.ahead);
+  let news = [];
+  const press = (msg) => {
+    news.push([g.tick, msg]);
+    if (msg.t === 'input') Adventure.setHeld(g, 0, msg);
+    else Adventure.pressAction(g, 0, msg.a);
+  };
+  const run = (ticks) => {
+    let sum;
+    for (let n = 0; n < ticks; n++) {
+      if (g.tick % 40 === 0) press({ t: 'action', a: ['jump', 'punch', 'kick'][(g.tick / 40) % 3] });
+      Adventure.step(g);
+      if (g.tick % 60 === 0) sum = [g.tick, Adventure.gist(g)];
+    }
+    p.send({ t: 'ran', to: g.tick, news, sum });
+    news = [];
+  };
+  return { g, press, run };
+}
+const later = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+test('a phone casting a solo adventure runs it itself, and the server keeps the same game and its score', async () => {
+  await withServer(async ({ phone, tv }) => {
+    const p = await phone();
+    const t = await tv(p);
+    const { g, press, run } = await runAhead(p);
+    const room = [...rooms.values()].find((r) => r.ahead);
+    press({ t: 'input', right: true });
+    for (let n = 0; n < 40; n++) { run(4); await later(66); }
+    await later(200);
+    assert.strictEqual(room.game.tick, g.tick);
+    assert.strictEqual(Adventure.gist(room.game), Adventure.gist(g));
+    assert.ok(room.game.players[0].x > 150, 'it moved');
+    assert.ok(room.ahead, 'they agreed all the way');
+    assert.ok(!p.seen('state'), 'the phone has no need of the news');
+    await t.next('state'); // the TV might
+  });
+});
+
+test('running ahead is no faster than real time, and only until the two games disagree', async () => {
+  await withServer(async ({ phone }) => {
+    const p = await phone();
+    const { run } = await runAhead(p);
+    const room = [...rooms.values()].find((r) => r.ahead);
+    run(3000);
+    await later(300);
+    assert.ok(room.game.tick < 120, `not ${room.game.tick} ticks in 0.3 seconds`);
+    p.send({ t: 'leave' });
+
+    const q = await phone();
+    const other = await runAhead(q);
+    other.g.score = 1e6; // nice try
+    other.run(60);
+    await q.next('takeOver');
+    await q.next('state', (m) => m.s.score === 0 && m.s.tick > 60);
+  });
+});
+
+test('only a solo adventure that asks can be run ahead', async () => {
+  await withServer(async ({ phone }) => {
+    const p = await phone();
+    p.send({ t: 'adventure', solo: true });
+    assert.ok(!(await p.next('start')).ahead);
+    p.send({ t: 'ran', to: 5000, news: [] });
+    p.send({ t: 'adventure', ahead: true }); // with friends
+    await p.next('room');
+    p.send({ t: 'start' });
+    assert.ok(!(await p.next('start')).ahead);
+    p.send({ t: 'adventure', solo: true, ahead: true });
+    await p.next('start');
+    for (const news of [null, 'x', [null], [[1]], [['a', {}]], [[0, 5]], [[0, { t: 'nope' }]]]) p.send({ t: 'ran', to: 10, news, sum: 7 });
+    p.send({ t: 'saveQuit' });
+    await p.next('saved');
   });
 });
 

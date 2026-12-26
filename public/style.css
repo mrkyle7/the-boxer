@@ -445,6 +445,11 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .ontv .how { color: var(--muted); font-size: 14px; }
 .ontv .pace { font-size: 11px; opacity: 0.7; }
 .casting .adv-menu-btn { top: 4px; right: 4px; width: 52px; height: 44px; }
+/* Exactly the screen: nothing to scroll, however far down the lobby was. */
+.casting #fight.active, .casting #adventure.active {
+  position: fixed; inset: 0; z-index: 1; min-height: 0; overflow-y: auto; overscroll-behavior: none; background: var(--bg); justify-content: flex-start;
+  padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
 /* There's no picture for these to sit on: the middle of the screen, over the buttons. */
 .casting .result, .casting .notice { position: fixed; z-index: 2; max-height: calc(100vh - 16px); }
 /* Laid out to be found without looking: the arrows as on a keyboard, Block and
@@ -466,8 +471,8 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 }
 @media (pointer: coarse) and (orientation: portrait) {
   .casting .stage { flex: 1 0 auto; }
-  .casting .touch { flex-direction: column; gap: 32px; padding-bottom: 28px; }
-  .casting .touch button { height: 80px; }
+  .casting .touch { flex-direction: column; gap: clamp(12px, 4vh, 32px); padding-bottom: clamp(0px, 3vh, 28px); }
+  .casting .touch button { height: clamp(52px, 10vh, 80px); }
 }
 @media (pointer: coarse) and (orientation: landscape) {
   body.casting #fight.active, body.casting #adventure.active { grid-template-columns: minmax(0, 9fr) minmax(0, 4fr) minmax(0, 9fr); }

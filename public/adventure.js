@@ -3556,6 +3556,12 @@
 
   const r1 = (v) => Math.round(v * 10) / 10;
 
+  /** The gist of a game, to tell whether two copies of it still agree. */
+  function gist(g) {
+    const at = (b) => `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.hp)}`;
+    return [g.tick, g.seed, g.level, g.phase, g.score, g.lives, ...g.players.map(at), ...g.enemies.map(at)].join('|');
+  }
+
   function snapshot(g) {
     const near = (x) => x > g.camX - 120 && x < g.camX + VIEW_W + 120;
     return {
@@ -3622,7 +3628,7 @@
     CODES, POWER_TICKS, FIST_WARN, FIST_DAMAGE, CAR_DAMAGE, RUGBY_DAMAGE, FREEZE_TICKS, PIANO_TICKS, JUGGLE_TICKS,
     SNACK_HEAL, CUDDLE_STEAL, LOVE_RADIUS, PIE_DAMAGE, POISON_DAMAGE, POISON_EVERY, STOP_TICKS, FLOOD_TICKS, CHESS, PIECES,
     ROCK_HITS, IDLE_TICKS, WAIT_TICKS, RUB_TICKS, DIGS, SWEETS, JAR_Y, FLOWER_H, PAD_W, snowballR, GOLD_DAMAGE, ROOM_X, FLYER_TIRED, FLYER_DAZED,
-    createGame, progress, loadLevel, step, setHeld, pressAction, typeKey, cheat, removePlayer, snapshot, surfaceBelow,
+    createGame, progress, loadLevel, step, setHeld, pressAction, typeKey, cheat, removePlayer, snapshot, gist, surfaceBelow,
     spawnEnemy, spawnBoss, hurtEnemy, hurtPlayer, attackBox, sizeOf,
   };
 

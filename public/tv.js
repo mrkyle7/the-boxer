@@ -238,8 +238,16 @@
     // It's on once there's really something to see. If it never comes, or
     // stops coming (even between games there are a few a second), it's off.
     let before = -1;
+    let last = {};
+    let wait = 0;
     let still = 0;
     let waits = 0;
+    const seen = (now, about) => {
+      if (pc !== mine) return;
+      if (about.receiveTime) wait = Math.round(about.expectedDisplayTime - about.receiveTime);
+      video.requestVideoFrameCallback(seen);
+    };
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(seen);
     statsTimer = setInterval(() => mine.getStats().then((all) => {
       if (pc !== mine) return;
       all.forEach((r) => {
@@ -247,8 +255,20 @@
         const had = r.framesDecoded || 0;
         const fps = before < 0 ? 0 : had - before;
         if (had > 0 && fps > 0) { still = 0; show(true); } else still++;
-        const lag = r.jitterBufferEmittedCount ? Math.round((r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000) : 0;
-        if (showing) say(to, { type: 'pace', text: `video, ${fps} fps · ${video.videoWidth}x${video.videoHeight} · ${lag} ms held · ${r.framesDropped || 0} missed` });
+        // Since last time, in ms a picture.
+        const per = (total, count) => {
+          const n = (r[count] || 0) - (last[count] || 0);
+          return n > 0 ? Math.round((((r[total] || 0) - (last[total] || 0)) / n) * 1000) : 0;
+        };
+        const decode = per('totalDecodeTime', 'framesDecoded');
+        if (showing) {
+          say(to, {
+            type: 'doing', fps, w: video.videoWidth, h: video.videoHeight, decode,
+            ms: wait || per('jitterBufferDelay', 'jitterBufferEmittedCount') + decode, // from arriving to being on the screen
+            missed: (r.framesDropped || 0) - (last.framesDropped || 0), by: r.decoderImplementation,
+          });
+        }
+        last = r;
         before = had;
       });
       if (showing ? still >= 4 : ++waits >= 12) failed();
