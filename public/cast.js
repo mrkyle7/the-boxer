@@ -86,9 +86,10 @@
   let easy = 0; // and that it has, with time to spare
   let reports = 0; // since this kind started
 
-  const memory = () => `boxer-tv3-${session ? session.getCastDevice().friendlyName : ''}`;
+  const memory = () => `boxer-tv4-${session ? session.getCastDevice().friendlyName : ''}`;
   function remember() {
-    try { localStorage.setItem(memory(), JSON.stringify({ kind, best, chosen })); } catch { /* never mind */ }
+    if (chosen) return; // only for this go: one picked to try it must not stick
+    try { localStorage.setItem(memory(), JSON.stringify({ kind, best })); } catch { /* never mind */ }
   }
   function recall() {
     kind = FIRST;
@@ -96,7 +97,7 @@
     chosen = false;
     try {
       const was = JSON.parse(localStorage.getItem(memory()));
-      if (was && KINDS[was.kind]) { kind = was.kind; best = Math.min(was.best || 0, kind); chosen = !!was.chosen; }
+      if (was && KINDS[was.kind]) { kind = was.kind; best = Math.min(was.best || 0, kind); }
     } catch { /* never been here */ }
   }
   function change(to) {
@@ -202,18 +203,18 @@
     offer(mine);
   }
 
-  // Stills, smallest first. It starts in the middle, and takes the biggest the
-  // TV and the Wi-Fi keep up with, then twice as many of them.
+  // Stills, smallest first. Only 15 a second: a TV says it's put one up before
+  // its graphics chip has really shown it, and at 30 a second they queued there
+  // unseen on Kyle's, which shows about 8 a second in a real game. It also waits
+  // a little before saying so (SETTLE in tv.js), which is counted as late here.
+  // So its word isn't enough to go any higher on.
   const STEPS = [
-    { w: 480, h: 270, fps: 30 },
-    { w: 640, h: 360, fps: 30 },
-    { w: 800, h: 450, fps: 30 },
-    { w: 960, h: 540, fps: 30 },
-    { w: 960, h: 540, fps: 60 },
+    { w: 480, h: 270, fps: 15 },
+    { w: 640, h: 360, fps: 15 },
   ];
   const QUALITY = 0.7;
   let step = 1;
-  let highest = STEPS.length - 1; // it couldn't keep up with more than this
+  let highest = STEPS.length - 1; // it couldn't keep up with bigger than this
 
   /** Each picture sent whole, over a channel that never waits for one that's lost. */
   function startStills() {
@@ -266,13 +267,13 @@
     const lags = stills.lags.splice(0).sort((a, b) => a - b);
     const long = now - stills.since;
     stills.since = now;
-    const { w, h, fps } = STEPS[step];
+    const { w, h } = STEPS[step];
     if (long > 2000 || !lags.length || now - paintedAt > 200) return; // between games
     const middle = Math.round(lags[lags.length >> 1]);
     pace(`stills, ${lags.length} fps · ${w}x${h} · ${middle} ms late, at worst ${Math.round(lags[lags.length - 1])} (phone ${Math.round(stills.encode)}, TV ${decode}, ${Math.round(stills.bytes / 1024)} KB)`);
-    const enough = lags.length > 24;
-    stills.poor = !enough || middle > 110 ? stills.poor + 1 : 0;
-    stills.good = enough && middle < 70 ? stills.good + 1 : 0;
+    const enough = lags.length > STEPS[step].fps * 0.8;
+    stills.poor = !enough || middle > 170 ? stills.poor + 1 : 0;
+    stills.good = enough && middle < 130 ? stills.good + 1 : 0;
     if (stills.poor >= 3 && step > 0) {
       highest = --step;
       stills.poor = 0;
@@ -281,7 +282,6 @@
       step++;
       stills.good = 0;
     }
-    if (fps !== STEPS[step].fps) stills.due = 0;
   }
 
   /** Full size from the first second, instead of small and blurry while it feels out how good the Wi-Fi is. */
@@ -333,6 +333,8 @@
     const bad = lag > LATE || tv.missed > sent * 0.12 || tv.fps < sent * 0.8;
     late = bad ? late + 1 : 0;
     easy = !bad && lag < LATE / 2 && tv.missed <= 1 && sent > fps * 0.8 ? easy + 1 : 0;
+    // Picked by hand it stays, unless the pictures are piling up.
+    if (chosen && late >= 5 && lag > 1000) chosen = false;
     if (chosen) return;
     if (late >= 3) {
       best = kind + 1;

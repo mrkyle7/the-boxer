@@ -55,3 +55,8 @@ body.tv { height: 100vh; min-height: 0; overflow: hidden; cursor: none; font-siz
 .tv.video .stage canvas { visibility: hidden; }
 .tv .screen { position: relative; z-index: 1; }
 .tv #tv-home, .tv #waiting { background: var(--bg); }
+/* Nothing of the page is drawn in front of or behind a still, unless there's
+   something to read: every layer costs a Chromecast's graphics chip dearly. */
+.tv.stills .stage canvas { display: none; }
+.tv.stills #fight.active, .tv.stills #adventure.active { visibility: hidden; }
+.tv.stills #fight .result, .tv.stills #adventure .result, .tv.stills .notice { visibility: visible; }
