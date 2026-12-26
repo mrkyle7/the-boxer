@@ -43,7 +43,9 @@
     if (lead && every && !told && !slow && performance.now() > wait) {
       told = true;
       send({ t: 'direct', on: true, with: [...links.keys()] });
-    } else if (told && !every && links.size) lost();
+    } else if (told && [...links.values()].some((l) => !l.up && performance.now() - l.down > 1000)) {
+      lost(); // (not at once: they may only have left the room, which the server's about to say)
+    }
   }
   function lost() {
     told = false;
@@ -58,6 +60,7 @@
   function setUp(link, on) {
     if (link.up === on) return;
     link.up = on;
+    if (!on) link.down = performance.now();
     if (!on && !lead) lost();
     settle();
   }
@@ -86,7 +89,7 @@
 
   function connect(id) {
     const pc = new RTCPeerConnection();
-    const link = { id, pc, keys: null, news: null, trips: [], heard: 0, up: false, early: [], timer: 0 };
+    const link = { id, pc, keys: null, news: null, trips: [], heard: 0, up: false, down: 0, early: [], timer: 0 };
     links.set(id, link);
     const mine = () => links.get(id) === link;
     pc.onicecandidate = (e) => {
@@ -193,11 +196,12 @@
    * Null if the server's running it. Screens call run() every picture and
    * press() for what's pressed; show(state, events) gives them each tick.
    */
-  function play({ sim, msg, show, held, waiting }) {
+  function play({ sim, msg, show: draw, held, waiting }) {
     game = null;
     const options = msg.direct || msg.ahead;
     if (!options || window.BoxerTv) return null;
     const id = options.seed;
+    const show = (s, events) => { draw(s, events); window.BoxerCast.state(s, events); };
     if (msg.you !== options.lead) {
       let begun = false;
       const press = (m) => { for (const link of links.values()) say(link.keys, JSON.stringify({ id, press: m })); };

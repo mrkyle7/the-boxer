@@ -61,7 +61,7 @@
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}`);
     ws.addEventListener('open', () => {
-      if (onTv) { onTv.open((msg) => ws.send(JSON.stringify(msg))); return; }
+      if (onTv) { onTv.open((msg) => ws.send(JSON.stringify(msg)), onMessage); return; }
       send({ t: 'hello', name: playerName(), guest: guestId() });
       if (TV.connected()) send({ t: 'tv' });
       queue.forEach(send);

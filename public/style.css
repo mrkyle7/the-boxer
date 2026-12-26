@@ -443,7 +443,7 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .ontv p { margin: 6px 0 0; }
 .ontv b { color: var(--gold); }
 .ontv .how { color: var(--muted); font-size: 14px; }
-.ontv .pace { font-size: 11px; opacity: 0.7; }
+.ontv .pace { display: block; width: 100%; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 11px; opacity: 0.7; cursor: pointer; }
 .casting .adv-menu-btn { top: 4px; right: 4px; width: 52px; height: 44px; }
 /* Exactly the screen: nothing to scroll, however far down the lobby was. */
 .casting #fight.active, .casting #adventure.active {

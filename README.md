@@ -108,11 +108,11 @@ In Chrome on Android or a computer, the Cast button in the lobby (and the waitin
 
 Friends can use the same TV: they join your room (the TV shows its code), press Cast and pick that TV, and their phones become controllers too. Someone casting while in a different game keeps the picture on their own phone, and the TV moves on to them when the first game ends.
 
-The phone draws the game and sends it to the TV as live video over your Wi-Fi, as Chromecasts are too slow to draw it well themselves. If the video can't get through, the TV draws a lighter version itself. The small print on the phone says which it's doing, and how fast. iPhone browsers can't cast.
+The phone draws the game and sends it to the TV as live video over your Wi-Fi, as large as that TV can show without falling behind. If even small video is late, the TV draws the game itself. The small print on the phone says which it's doing, and how late it is; tap it to try the next. iPhone browsers can't cast.
 
-## Two phones on the same WiFi
+## Friends on the same WiFi
 
-In a private room of two, the phones connect straight to each other if they're on the same WiFi, and the room says so. The fight then runs on the host's phone, so presses don't go to the server and back. If the phones lose each other, the server carries the fight on.
+In a private room (a fight, a team adventure or Rivals, with bots or without), everyone's phone connects straight to the host's if they're all on the same WiFi, and the room says so. The game then runs on the host's phone, so presses don't go to the server and back. If somebody's phone is lost, or the host leaves, the server carries the game on.
 
 ## Run it
 
