@@ -49,8 +49,9 @@ body.tv { height: 100vh; min-height: 0; overflow: hidden; cursor: none; font-siz
 
 /* The phone's picture (tv.js), where the game's own canvas would be: under
    every screen, and hidden by those that aren't the game. */
-#tv-video { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); height: 97vh; max-width: 98vw; background: #0c1017; }
-.tv.video #tv-video { display: block; }
+#tv-video, #tv-still { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); height: 97vh; max-width: 98vw; background: #0c1017; }
+.tv.video:not(.stills) #tv-video, .tv.stills #tv-still { display: block; }
+#tv-still { aspect-ratio: 16 / 9; }
 .tv.video .stage canvas { visibility: hidden; }
 .tv .screen { position: relative; z-index: 1; }
 .tv #tv-home, .tv #waiting { background: var(--bg); }

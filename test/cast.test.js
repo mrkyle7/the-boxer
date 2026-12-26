@@ -289,6 +289,7 @@ test('the TV page and everything on it is served', async () => {
     assert.match(page, /cast_receiver_framework\.js/);
     const files = [...page.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]);
     assert.ok(files.includes('/tv.js') && files.includes('/tv.css'));
+    files.push(`/${/new Worker\('([^']+)'\)/.exec(read('cast.js'))[1]}`);
     for (const file of files) assert.strictEqual((await fetch(base + file)).status, 200, file);
   });
 });
