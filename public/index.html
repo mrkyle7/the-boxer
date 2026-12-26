@@ -171,6 +171,11 @@
     <section id="fight" class="screen">
       <div class="stage">
         <canvas id="canvas" width="1000" height="560" aria-label="Boxing ring"></canvas>
+        <div class="ontv">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM1 18v3h3a3 3 0 0 0-3-3Zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7Zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10Z"/></svg>
+          <p>Playing on <b data-tv-name></b></p>
+          <p class="how">Watch the TV: this is your controller.</p>
+        </div>
         <div id="result" class="result" hidden>
           <h2 id="result-title"></h2>
           <table class="stats">
@@ -221,6 +226,11 @@
     <section id="adventure" class="screen">
       <div class="stage">
         <canvas id="adv-canvas" width="1000" height="560" aria-label="Adventure"></canvas>
+        <div class="ontv">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM1 18v3h3a3 3 0 0 0-3-3Zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7Zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10Z"/></svg>
+          <p>Playing on <b data-tv-name></b></p>
+          <p class="how">Watch the TV: this is your controller.</p>
+        </div>
         <div id="adv-result" class="result" hidden>
           <h2 id="adv-result-title"></h2>
           <p id="adv-score" class="adv-score"></p>
@@ -268,8 +278,26 @@
       </div>
       <p class="hint">← → move · Space or ↑ jump · A punch · B kick · C block · ↓ + jump drop through · type a cheat code · M sound · Esc menu</p>
     </section>
+
+    <!-- Shown in browsers that can cast, in the lobby and while waiting (cast.js). -->
+    <button class="castbutton" id="castButton" type="button" aria-pressed="false" aria-label="Play on a TV" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM1 18v3h3a3 3 0 0 0-3-3Zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7Zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10Z"/><path class="fill" fill="currentColor" d="M19 7H5v1.63A13 13 0 0 1 13.37 17H19V7Z"/></svg>
+    </button>
+
+    <!-- The Cast button, when there's no Chromecast to play on (cast.js). -->
+    <dialog id="noTv" aria-labelledby="noTvTitle">
+      <h2 id="noTvTitle">No TV found</h2>
+      <p>To play on a TV with a Chromecast:</p>
+      <ul>
+        <li>Turn the TV and the Chromecast on.</li>
+        <li>Put this device on the same Wi-Fi as the Chromecast.</li>
+        <li>Then reload this page and try again.</li>
+      </ul>
+      <button class="btn btn-primary" id="noTvClose" type="button">OK</button>
+    </dialog>
   </main>
 
+  <script src="cast.js"></script>
   <script src="perf.js"></script>
   <script src="fx.js"></script>
   <script src="game.js"></script>

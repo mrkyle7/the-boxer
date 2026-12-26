@@ -102,6 +102,14 @@ Every cheat code from the ring works in the adventure too, turned on the creatur
 
 Bosses can be frozen, shrunk, put to sleep, pie-faced or stuck in honey too, though they shake off the ice, the sleep and the pie sooner.
 
+## On a TV
+
+In Chrome on Android or a computer, the Cast button in the lobby (and the waiting room) puts the game on a TV with a Chromecast. The phone turns into the controller: just the buttons, with a buzz when one goes down. The picture, the sound and the results are on the TV.
+
+Friends can use the same TV: they join your room (the TV shows its code), press Cast and pick that TV, and their phones become controllers too. Someone casting while in a different game keeps the picture on their own phone, and the TV moves on to them when the first game ends.
+
+The TV connects to the server itself and watches the phone's game, so nothing goes through the phone twice. iPhone browsers can't cast.
+
 ## Run it
 
 ```sh

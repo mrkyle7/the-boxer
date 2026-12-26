@@ -3,7 +3,8 @@
 // Every page a player plays on loads the site's break reminders
 // (https://cheetahmoongames.com/break.js; "Break reminders" in
 // mrkyle7/cheetahmoongames' ADDING_A_GAME.md). offline.html is shown with no
-// connection, so it can't.
+// connection, so it can't. Nor can tv.html, which a Chromecast shows: nobody plays
+// on it or could answer a pop-up there, and the phone still gets the reminder.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -14,7 +15,7 @@ function pages(dir) {
   for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, f.name);
     if (f.isDirectory()) found.push(...pages(p));
-    else if (f.name.endsWith('.html') && f.name !== 'offline.html') found.push(p);
+    else if (f.name.endsWith('.html') && !['offline.html', 'tv.html'].includes(f.name)) found.push(p);
   }
   return found;
 }

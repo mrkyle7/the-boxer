@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -95,7 +96,79 @@ function makeCode() {
 }
 
 function send(ws, msg) {
-  if (ws && !ws.isBot && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+  if (!ws || ws.isBot || ws.readyState !== ws.OPEN) return;
+  const data = JSON.stringify(msg);
+  ws.send(data);
+  if (SCREENS.has(msg.t)) ws.screen = data;
+  if (SCREENS.has(msg.t) || TV_SEES.has(msg.t)) relay(ws, data);
+}
+
+/** The game as it is now, to everyone playing (and the TVs showing them). */
+function sendState(room, msg) {
+  const data = JSON.stringify(msg);
+  for (const p of room.fighters) {
+    if (!p || p.isBot || p.readyState !== p.OPEN) continue;
+    p.send(data);
+    relay(p, data, true);
+  }
+}
+
+// ---- TVs ---------------------------------------------------------------------
+//
+// Casting (public/cast.js, tv.js): a Chromecast opens tv.html, which connects
+// here like a player but only watches. A phone asks for a key ('tv') and hands
+// it to the TV over Google Cast; the TV shows it ('watch') and is sent what
+// that phone is sent. The phone stays the player: its buttons still come
+// straight here, so nothing waits on the TV.
+//
+// Several phones can cast to one TV. It shows one of them (`lead`) for as long
+// as they're in a game or waiting for one. Every phone in that same room is
+// told its game is on the TV ('onTv') and turns into a controller; anyone
+// else's keeps its own picture.
+
+const SCREENS = new Set(['room', 'waiting', 'start']); // each one a new screen for the TV
+const TV_SEES = new Set(['adventureOver', 'leaderboard', 'playerLeft', 'opponentLeft', 'rematchRequested', 'rematchWaiting', 'paused']);
+const TV_BEHIND = 32 * 1024; // bytes waiting to go to a TV: more, and it misses some pictures to catch up
+const tvs = new Set();
+const tvKeys = new Map(); // key → the player's connection
+
+function relay(ws, data, skippable) {
+  for (const tv of tvs) {
+    if (tv.lead !== ws || tv.readyState !== tv.OPEN) continue;
+    if (skippable && tv.bufferedAmount > TV_BEHIND) continue;
+    tv.send(data);
+  }
+}
+
+/** Puts a TV on the right screen, part way through a game or not. */
+function catchUp(tv) {
+  const { lead } = tv;
+  const room = lead && lead.room;
+  tv.home = !(room && lead.screen);
+  if (tv.home) return send(tv, { t: 'home' });
+  tv.send(lead.screen);
+  if (!room.game || lead.seat === null) return;
+  send(tv, { t: 'state', s: simOf(room).snapshot(room.game), e: [] });
+  if (adventure(room) && room.game.over) send(tv, { t: 'adventureOver', won: room.game.won });
+  else if (room.paused) send(tv, { t: 'paused', on: true });
+}
+
+/** After anything that might change who's where: which phone each TV shows, and which phones are on one. */
+function settleTvs() {
+  if (!tvs.size && !tvKeys.size) return;
+  for (const tv of tvs) {
+    const there = tv.watching.map((k) => tvKeys.get(k)).filter(Boolean);
+    const lead = there.find((p) => p === tv.lead && p.screen) || there.find((p) => p.screen) || there[0] || null;
+    if (lead !== tv.lead) { tv.lead = lead; catchUp(tv); }
+    else if (lead && lead.screen) tv.home = false;
+    else if (!tv.home) catchUp(tv);
+  }
+  for (const p of tvKeys.values()) {
+    const on = [...tvs].some(({ lead, watching }) => watching.includes(p.tvKey) && (p === lead || (p.room && p.room === lead.room)));
+    if (on === p.onTv) continue;
+    p.onTv = on;
+    send(p, { t: 'onTv', on });
+  }
 }
 
 const humans = (room) => room.players.filter((p) => !p.isBot);
@@ -175,9 +248,8 @@ function startAdventure(room) {
     if (room.paused) return; // on your own, with the menu open
     Adventure.step(room.game);
     if (++n % ADVENTURE_BROADCAST_EVERY !== 0 && !room.game.over) return;
-    const msg = JSON.stringify({ t: 'state', s: Adventure.snapshot(room.game), e: room.game.events });
+    sendState(room, { t: 'state', s: Adventure.snapshot(room.game), e: room.game.events });
     room.game.events = [];
-    for (const p of room.fighters) if (p && p.readyState === p.OPEN) p.send(msg);
     if (room.game.over) {
       stopLoop(room);
       for (const p of room.fighters) send(p, { t: 'adventureOver', won: room.game.won });
@@ -256,9 +328,8 @@ function startMatch(room) {
     room.fighters.forEach((p, i) => { if (p && p.isBot) Bot.botTick(room.game, i, p.bot); });
     Game.step(room.game);
     if (++n % FIGHT_BROADCAST_EVERY !== 0) return;
-    const msg = JSON.stringify({ t: 'state', s: Game.snapshot(room.game), e: room.game.events });
+    sendState(room, { t: 'state', s: Game.snapshot(room.game), e: room.game.events });
     room.game.events = [];
-    for (const p of room.fighters) if (p && !p.isBot && p.readyState === p.OPEN) p.send(msg);
     if (room.game.phase === 'matchEnd') stopLoop(room);
   }, 1000 / Game.TICK_RATE);
 }
@@ -283,6 +354,7 @@ function putBack(ws, save) {
 }
 
 function leaveRoom(ws) {
+  ws.screen = null;
   const room = ws.room;
   if (!room) return;
   ws.room = null;
@@ -348,6 +420,8 @@ function cleanName(raw) {
   const name = String(raw || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16);
   return name || 'Boxer';
 }
+
+const PLAYING = new Set(['input', 'action', 'type', 'ping']); // many a second, and nobody moves room
 
 const handlers = {
   hello(ws, msg) {
@@ -420,6 +494,7 @@ const handlers = {
     const room = ws.room;
     if (!room || !fighting(room) || humans(room).length !== 1) return;
     room.paused = !!msg.on;
+    relay(ws, JSON.stringify({ t: 'paused', on: room.paused }));
   },
   /**
    * Save & quit: keeps where you'd got to (the start of the level you're on)
@@ -460,6 +535,7 @@ const handlers = {
       addPlayer(room, ws);
       if (msg.solo) startMatch(room);
       else sendRoom(room);
+      settleTvs();
     }, (err) => { console.error('Loading a save:', err.message); send(ws, { t: 'error', msg: 'Couldn’t load your save. Try again in a moment.' }); });
   },
   /** The host fills a corner with a bot. */
@@ -521,6 +597,22 @@ const handlers = {
   },
   ping(ws, msg) {
     send(ws, { t: 'pong', id: msg.id });
+  },
+  /** A phone that's casting: the key its TV watches it with. */
+  tv(ws) {
+    if (!ws.tvKey) {
+      ws.tvKey = crypto.randomBytes(16).toString('hex');
+      tvKeys.set(ws.tvKey, ws);
+    }
+    send(ws, { t: 'tvKey', key: ws.tvKey });
+  },
+  /** A TV: the keys of the phones casting to it. It hears which ones aren't here (yet). */
+  watch(ws, msg) {
+    leaveRoom(ws);
+    ws.watching = (Array.isArray(msg.keys) ? msg.keys : []).slice(0, 8).map(String);
+    ws.home = true;
+    tvs.add(ws);
+    send(ws, { t: 'watching', missing: ws.watching.filter((k) => !tvKeys.has(k)) });
   },
 };
 
@@ -585,6 +677,7 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
     ws.name = 'Boxer';
     ws.account = null;
     ws.room = null;
+    ws.screen = null; // the last whole screen they were sent, for a TV
     ws.isAlive = true;
     // The upgrade request carries the login cookie. Messages wait until it's
     // checked, so a fight never starts under the wrong name.
@@ -601,6 +694,7 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
       const handler = Object.prototype.hasOwnProperty.call(handlers, msg.t) && handlers[msg.t];
       if (handler) ready.then(() => {
         handler(ws, msg);
+        if (!PLAYING.has(msg.t)) settleTvs();
         // A guest starting to play: tell the owner (auth.js keeps it to
         // one report per name every few minutes).
         if (!ws.account && !ws.guestReported && ['quick', 'create', 'join', 'bot', 'adventure'].includes(msg.t)) {
@@ -611,7 +705,12 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
     });
     // A broken or oversized message: ws closes the connection ('close' follows).
     ws.on('error', (err) => console.error('Connection:', err.message));
-    ws.on('close', () => ready.then(() => leaveRoom(ws)));
+    ws.on('close', () => ready.then(() => {
+      tvs.delete(ws);
+      tvKeys.delete(ws.tvKey);
+      leaveRoom(ws);
+      settleTvs();
+    }));
   });
 
   // Drop connections that stop answering heartbeats.
@@ -627,6 +726,8 @@ function createServer({ auth = createAuth(), scores: board = createScores(), sav
     clearInterval(heartbeat);
     for (const room of rooms.values()) stopLoop(room);
     rooms.clear();
+    tvs.clear();
+    tvKeys.clear();
     quickQueue = null;
   });
 

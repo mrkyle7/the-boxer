@@ -20,3 +20,14 @@ Keep both as the game changes.
 ## Leaderboard notifications
 
 Kyle asked for these (`push.js`, `public/alerts.js`, the end of `public/sw.js`): players who turned on "Tell me if I'm beaten" on the leaderboard, and aren't looking at the game, get a notification when somebody passes them out of one of the top three places on a score board (not Total points). `add` in `scores.js` says who that is; it counts players ahead, not lines, since a player can be on a board more than once. Entries keep the player's account id for this: `shown()` takes it off, and it must never reach a page. Scores saved before this have no account, so nobody is told about those.
+
+## Casting to a TV
+
+The phone stays the player and becomes the controller; the Chromecast opens `public/tv.html`, which watches the phone's game over its own connection to the server. The phone gives the TV a key over Google Cast and nothing else ("TVs" in `server.js`, `public/cast.js`, `public/tv.js`).
+
+- The TV runs the game's own scripts and screens, taken from `index.html`, so changes to the game show up there too. `window.BoxerTv` is set on it, and it never sends anything a player would.
+- A new kind of message to players that changes what they see needs adding to `TV_SEES` (or `SCREENS`) in `server.js`, or the TV won't get it.
+- Anything new to press goes on the phone (`.casting` in `style.css`); `tv.css` hides buttons on the TV.
+- Chromecasts can have old browsers: use nothing newer than what's there without a fallback (`tv.js` adds `roundRect`).
+- `APP_ID` in `public/cast.js` is the receiver's ID from the owner's [Cast developer console](https://cast.google.com/publish) (a Custom Receiver at `https://boxer.cheetahmoongames.com/tv.html`). It's public. While it's empty there's no Cast button. Until the receiver is published there, only Chromecasts registered there by serial number are found.
+- `tv.html` has no break reminder: nobody could answer it there, and the phone still shows it.
