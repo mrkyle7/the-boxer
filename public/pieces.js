@@ -697,5 +697,85 @@
     return { pen, start, finish, PAGE };
   }
 
-  root.BoxerPieces = { create, PAGE, PAGES, can: () => Boolean(root.OffscreenCanvas && root.Worker) };
+  // ---- Small enough for the Wi-Fi --------------------------------------------
+
+  // A scene is one message in many packets, and one lost packet loses it all
+  // and holds up the next. Corners are near the ones before them, so what's
+  // sent is how each differs from the last, low bytes and high bytes apart,
+  // squeezed: about a seventh of the size. Then the scene's number again, in front.
+
+  const zig = (d) => ((d << 17 >> 16) ^ (d << 16 >> 31)) & 0xffff; // small either side of 0 is small
+  const zag = (z) => (z >>> 1) ^ -(z & 1);
+
+  /** The parts of a scene: where its corners start, how many, and how many of `order`. */
+  function parts(view) {
+    const head = 16 + view.getUint32(8, true) * 8;
+    const count = view.getUint32(12, true);
+    return { head, count, orders: (view.byteLength - head - count * 12) / 2 };
+  }
+  function differences(data) {
+    const view = new DataView(data);
+    const { head, count, orders } = parts(view);
+    const from = new Uint8Array(data);
+    const to = new Uint8Array(data.byteLength);
+    to.set(from.subarray(0, head));
+    let at = head;
+    const pairs = (start, step, many) => {
+      let last = 0;
+      for (let k = 0, o = start; k < many; k++, o += step) {
+        const v = from[o] | from[o + 1] << 8;
+        const z = zig(v - last);
+        last = v;
+        to[at + k] = z;
+        to[at + many + k] = z >> 8;
+      }
+      at += many * 2;
+    };
+    for (let c = 0; c < 8; c += 2) pairs(head + c, 12, count);
+    for (let c = 8; c < 12; c++) {
+      let last = 0;
+      for (let k = 0, o = head + c; k < count; k++, o += 12) { to[at++] = from[o] - last; last = from[o]; }
+    }
+    pairs(head + count * 12, 2, orders);
+    return to;
+  }
+  function putTogether(from) {
+    const view = new DataView(from.buffer, from.byteOffset, from.byteLength);
+    const { head, count, orders } = parts(view);
+    const to = new Uint8Array(from.byteLength);
+    to.set(from.subarray(0, head));
+    let at = head;
+    const pairs = (start, step, many) => {
+      let last = 0;
+      for (let k = 0, o = start; k < many; k++, o += step) {
+        last = (last + zag(from[at + k] | from[at + many + k] << 8)) & 0xffff;
+        to[o] = last;
+        to[o + 1] = last >> 8;
+      }
+      at += many * 2;
+    };
+    for (let c = 0; c < 8; c += 2) pairs(head + c, 12, count);
+    for (let c = 8; c < 12; c++) {
+      let last = 0;
+      for (let k = 0, o = head + c; k < count; k++, o += 12) { last = (last + from[at++]) & 255; to[o] = last; }
+    }
+    pairs(head + count * 12, 2, orders);
+    return to.buffer;
+  }
+  const through = (bytes, stream) => new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer();
+
+  /** A scene from finish(), as it's sent. */
+  async function pack(data) {
+    const small = new Uint8Array(await through(differences(data), new CompressionStream('deflate')));
+    const out = new Uint8Array(small.length + 4);
+    out.set(new Uint8Array(data, 0, 4));
+    out.set(small, 4);
+    return out.buffer;
+  }
+  /** And back again, on the TV. */
+  async function unpack(sent) {
+    return putTogether(new Uint8Array(await through(new Uint8Array(sent, 4), new DecompressionStream('deflate'))));
+  }
+
+  root.BoxerPieces = { create, pack, unpack, PAGE, PAGES, can: () => Boolean(root.OffscreenCanvas && root.Worker && root.CompressionStream) };
 }(typeof self !== 'undefined' ? self : this));

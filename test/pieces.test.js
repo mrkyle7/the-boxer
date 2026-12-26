@@ -19,13 +19,13 @@ function setUp() {
       return x;
     }
   }
-  const root = { OffscreenCanvas, Worker: class {} };
+  const root = { OffscreenCanvas, Worker: class {}, CompressionStream, DecompressionStream, Response, Blob };
   root.self = root;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'pieces.js'), 'utf8'), root);
   const tiles = [];
   const made = root.BoxerPieces.create((t) => tiles.push(t));
   made.start(1000, 560);
-  return { ...made, tiles };
+  return { ...made, tiles, BoxerPieces: root.BoxerPieces };
 }
 /** The scene as the TV reads it. */
 function read(data) {
@@ -152,4 +152,19 @@ test('when the pages fill up the oldest is used again, and what was on it is sen
   pen.drawImage(first, 0, 0);
   assert.strictEqual(tiles.length, before + 1);
   assert.ok(tiles.every((t) => t.x + t.w <= 2048 && t.y + t.h <= 2048 && t.page < 3));
+});
+
+test('a scene is sent much smaller, with its number in front, and comes out just the same', async () => {
+  const { pen, finish, BoxerPieces } = setUp();
+  for (let k = 0; k < 200; k++) {
+    pen.fillStyle = k % 2 ? '#ff8800' : '#0088ff';
+    pen.beginPath();
+    pen.arc(k * 5 - 20, 300 - k, 12, 0, Math.PI * 2);
+    pen.fill();
+  }
+  const scene = finish(300);
+  const sent = await BoxerPieces.pack(scene);
+  assert.strictEqual(new DataView(sent).getUint32(0, true), 300);
+  assert.ok(sent.byteLength < scene.byteLength / 3, `${scene.byteLength} down to ${sent.byteLength}`);
+  assert.deepStrictEqual(Buffer.from(await BoxerPieces.unpack(sent)), Buffer.from(scene));
 });
