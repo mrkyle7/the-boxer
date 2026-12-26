@@ -416,3 +416,65 @@ body.ring.flat .side-only { display: inline-flex !important; align-items: center
 .board-tabs button.on { color: var(--text); background: #1d3a57; border-color: #4d8cc4; }
 .board-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .board .who .each { color: var(--text); opacity: 0.8; }
+
+/* Casting to a TV (cast.js). The button's in the lobby and the waiting room;
+   filled in while a TV's connected. */
+#app { position: relative; }
+.castbutton {
+  position: absolute; top: 34px; right: max(28px, calc(50% - 228px)); width: 48px; height: 48px; padding: 11px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); color: var(--text); cursor: pointer;
+}
+.castbutton[hidden], #fight.active ~ .castbutton, #adventure.active ~ .castbutton { display: none; }
+.castbutton:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.castbutton svg { display: block; width: 24px; height: 24px; }
+.castbutton .fill { display: none; }
+.castbutton[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.castbutton[aria-pressed="true"] .fill { display: inline; }
+
+#noTv { width: min(440px, calc(100vw - 32px)); padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+#noTv::backdrop { background: rgba(5, 7, 12, 0.7); }
+#noTv ul { padding-left: 1.2em; color: var(--muted); line-height: 1.5; }
+
+/* The game's on the TV, so the phone is all buttons. */
+.ontv { display: none; }
+.casting .stage canvas { display: none; }
+.casting .ontv { display: block; padding: 20px 56px; text-align: center; }
+.ontv svg { width: 44px; height: 44px; color: var(--gold); }
+.ontv p { margin: 6px 0 0; }
+.ontv b { color: var(--gold); }
+.ontv .how { color: var(--muted); font-size: 14px; }
+.casting .adv-menu-btn { top: 4px; right: 4px; width: 52px; height: 44px; }
+/* There's no picture for these to sit on: the middle of the screen, over the buttons. */
+.casting .result, .casting .notice { position: fixed; z-index: 2; max-height: calc(100vh - 16px); }
+/* Laid out to be found without looking: the arrows as on a keyboard, Block and
+   the letters above them, and the biggest buttons for what's pressed most. */
+@media (pointer: coarse) {
+  .casting .touch button { min-width: 0; font-size: 18px; -webkit-touch-callout: none; }
+  body.casting #fight .pad, body.casting #adventure .pad { display: grid; grid-template-columns: repeat(6, 1fr); grid-auto-rows: 1fr; gap: 10px; }
+  .casting .pad button { grid-column: span 2; }
+  .casting .pad:first-child button { grid-row: 2; }
+  .casting .pad:first-child [aria-label="Move left"] { grid-column: 1 / 3; }
+  .casting .pad:first-child :is([data-hold="down"], [data-adv-hold="down"]) { grid-column: 3 / 5; }
+  .casting .pad:first-child [aria-label="Move right"] { grid-column: 5 / 7; }
+  .casting .pad:first-child :is([data-hold="block"], [data-adv-hold="block"]) { grid-area: 1 / 1 / 2 / 3; }
+  .casting .pad:first-child [data-hold="up"] { grid-area: 1 / 3 / 2 / 5; }
+  .casting .pad:first-child .kb-toggle { grid-area: 1 / 5 / 2 / 7; }
+  .casting .pad :is([data-act="punch"], [data-act="kick"], [data-adv-act="punch"], [data-adv-act="kick"]) { grid-column: span 3; }
+  .casting .pad [data-act="jump"] { grid-area: 1 / 5 / 2 / 7; }
+  .casting .pad [data-adv-act="jump"] { grid-column: span 6; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  .casting .stage { flex: 1 0 auto; }
+  .casting .touch { flex-direction: column; gap: 32px; padding-bottom: 28px; }
+  .casting .touch button { height: 80px; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  body.casting #fight.active, body.casting #adventure.active { grid-template-columns: minmax(0, 9fr) minmax(0, 4fr) minmax(0, 9fr); }
+  body.casting #fight .pad, body.casting #adventure .pad { height: min(calc(100vh - 24px), 280px); }
+  body.casting #fight .touch button, body.casting #adventure .touch button { min-width: 0; height: 100%; font-size: 18px; }
+  .casting .ontv { padding: 48px 0 0; }
+  /* The letter pad needs the width: over the buttons, until it's closed. */
+  body.casting #fight .kb, body.casting #adventure .kb { position: fixed; z-index: 1; left: 50%; bottom: 8px; transform: translateX(-50%); width: min(720px, calc(100vw - 16px)); padding: 8px; }
+  body.casting #fight .kb button, body.casting #adventure .kb button { height: 52px; }
+}
+@media (max-width: 520px) { #waiting-title { padding: 0 44px; } }

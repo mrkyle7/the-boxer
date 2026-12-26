@@ -53,13 +53,17 @@
   let pingId = 0;
   const pings = new Map();
   const params = new URLSearchParams(location.search);
+  const TV = window.BoxerCast; // this phone's TV, if it's casting (cast.js)
+  const onTv = window.BoxerTv; // this page is the TV (tv.js): it only watches
   let pendingJoin = (params.get('room') || '').toUpperCase().slice(0, 4);
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}`);
     ws.addEventListener('open', () => {
+      if (onTv) { onTv.open((msg) => ws.send(JSON.stringify(msg))); return; }
       send({ t: 'hello', name: playerName(), guest: guestId() });
+      if (TV.connected()) send({ t: 'tv' });
       queue.forEach(send);
       queue = [];
       if (pendingJoin) {
@@ -74,6 +78,8 @@
       onMessage(msg);
     });
     ws.addEventListener('close', () => {
+      if (onTv) { onTv.close(); setTimeout(connect, 2000); return; }
+      TV.playing(false);
       const inFight = $('fight').classList.contains('active');
       const waiting = $('waiting').classList.contains('active');
       const AV = window.BoxerAdventureView;
@@ -90,6 +96,7 @@
   }
 
   function send(msg) {
+    if (onTv) return;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     else queue.push(msg);
   }
@@ -105,6 +112,8 @@
 
   let me = 0;
   let names = ['', ''];
+  /** Whether to call this one "you": not on a TV that several of the players are looking at. */
+  const isYou = (i) => i === me && !(onTv && onTv.shared());
   // 'side' for two fighters, 'ring' (seen from above) for three or four.
   let mode = 'side';
   let scenery = 'ring'; // where this fight is: 'ring' or an adventure setting (venues.js)
@@ -115,6 +124,9 @@
   let roomCode = '';
 
   function onMessage(msg) {
+    if (onTv && onTv.message(msg)) return;
+    if (msg.t === 'tvKey') { TV.watch(msg.key); return; }
+    if (msg.t === 'onTv') { TV.playing(msg.on); return; }
     // Adventure mode has its own screen (adventure-client.js).
     if (msg.t === 'start' && msg.mode === 'adventure') { snap = null; display = null; showKeyboard(false); }
     const AV = window.BoxerAdventureView;
@@ -149,16 +161,7 @@
         snap = null;
         display = null;
         lastPhase = null;
-        effects.length = 0;
-        slams.length = 0;
-        bolts.length = 0;
-        rays.length = 0;
-        slashes.length = 0;
-        swooshes.length = 0;
-        warps.length = 0;
-        bats.length = 0;
-        hearts.length = 0;
-        texts.length = 0;
+        clearEffects();
         held.aim = 'head';
         syncTouch();
         $('result').hidden = true;
@@ -318,14 +321,14 @@
     if (!snap || snap.phase !== 'matchEnd') return;
     const w = snap.winner;
     $('result-title').textContent = w === null ? 'Split decision: draw'
-      : w === me ? 'You win' : `${snap.fighters[w].name} wins`;
+      : isYou(w) ? 'You win' : `${snap.fighters[w].name} wins`;
     const fs = snap.fighters;
     const head = $('stat-head');
     head.textContent = '';
     head.append(document.createElement('th'));
     fs.forEach((f, i) => {
       const th = document.createElement('th');
-      th.textContent = f.name + (i === me ? ' (you)' : '');
+      th.textContent = f.name + (isYou(i) ? ' (you)' : '');
       th.style.color = PALETTE[i].name;
       head.append(th);
     });
@@ -361,6 +364,13 @@
   const bursts = [];
   let shake = 0;
   let flash = 0;
+  /** Everything passing across the picture, gone: a new match, or it's being shown on a TV instead. */
+  function clearEffects() {
+    for (const list of [effects, texts, bursts, slams, bolts, rays, slashes, swooshes, warps, bats, hearts]) list.length = 0;
+    banner = null;
+    shake = 0;
+    flash = 0;
+  }
 
   // Hit-stop: a heavy blow holds the picture still for a moment. Only the
   // picture: the fight itself, and what you press, carry on underneath.
@@ -1116,7 +1126,7 @@
     let ac = null;
     let muted = load('boxer-muted') === '1';
     function ctxOk() {
-      if (muted) return null;
+      if (muted || TV.showing()) return null; // the TV makes the noise
       if (!ac) {
         try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; }
       }
@@ -1450,7 +1460,7 @@
   $('name').value = load('boxer-name') || '';
 
   // Signed in to Cheetah Moon: fight under that name. Otherwise offer to.
-  fetch('/api/me').then((r) => r.json()).then((me) => {
+  if (!onTv) fetch('/api/me').then((r) => r.json()).then((me) => {
     if (me.version) document.getElementById('version').textContent = `v${me.version}`;
     const account = $('account');
     account.textContent = '';
@@ -3343,7 +3353,7 @@
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-    const label = (i === me ? 'YOU' : f.name).toUpperCase();
+    const label = (isYou(i) ? 'YOU' : f.name).toUpperCase();
     const below = 40 * fighterScale();
     ctx.strokeText(label, p.x, p.y + below);
     ctx.fillStyle = PALETTE[i].name;
@@ -3423,7 +3433,7 @@
       ctx.textAlign = 'left';
       ctx.font = short ? '17px Anton, Impact, sans-serif' : '20px Anton, Impact, sans-serif';
       ctx.fillStyle = c.name;
-      let name = f.name.toUpperCase() + (i === me ? (short ? ' (YOU)' : '  (YOU)') : '');
+      let name = f.name.toUpperCase() + (isYou(i) ? (short ? ' (YOU)' : '  (YOU)') : '');
       if (name.length > 18) name = name.slice(0, 17) + '…';
       while (short && name.length > 2 && ctx.measureText(name).width > cardW - 22) name = name.slice(0, -2) + '…';
       const ny = tall || short || flat ? 24 : 28;
@@ -3448,7 +3458,7 @@
       let status = '';
       if (out) status = 'LEFT';
       else if (f.state === 'ko') status = 'DOWN';
-      else if (i === me) status = `Aiming: ${held.aim === 'body' ? 'tummy' : 'head'}`;
+      else if (i === me) status = `Aiming: ${(onTv ? f.aim : held.aim) === 'body' ? 'tummy' : 'head'}`;
       ctx.fillStyle = f.state === 'ko' && !out ? '#ff6f73' : i === me ? '#f4c542' : '#98a3b8';
       // A power-up running shows instead, with how long it has left.
       const powers = out || f.state === 'ko' ? [] : powerLabels(i, f);
@@ -3506,11 +3516,11 @@
       // Name and round pips
       ctx.font = '22px Anton, Impact, sans-serif';
       ctx.textAlign = left ? 'left' : 'right';
-      const label = f.name.toUpperCase() + (i === me ? '  (YOU)' : '');
+      const label = f.name.toUpperCase() + (isYou(i) ? '  (YOU)' : '');
       FX.label(ctx, label, left ? x0 : x0 + barW, top + 64, c.name, 5);
       if (i === me) {
         ctx.font = '700 15px Barlow, sans-serif';
-        FX.label(ctx, `Aiming at the ${held.aim === 'body' ? 'tummy' : 'head'}`, left ? x0 : x0 + barW, top + 86, '#f4c542');
+        FX.label(ctx, `Aiming at the ${(onTv ? f.aim : held.aim) === 'body' ? 'tummy' : 'head'}`, left ? x0 : x0 + barW, top + 86, '#f4c542');
       }
       // Power-ups running, and for how long (someone else's Kyle is a secret).
       const powers = powerLabels(i, f);
@@ -3716,7 +3726,7 @@
 
   const GIANT_SCALE = 1.35;
   /** Someone else's Kyle: not drawn on my screen at all. */
-  const hiddenFrom = (i, f) => f.invisible > 0 && i !== me;
+  const hiddenFrom = (i, f) => f.invisible > 0 && !isYou(i);
 
   /** A cloud of smoke: going invisible, or coming back. */
   function puff(x, y, big) {
@@ -5715,6 +5725,7 @@
     lastFrame = now;
     // The adventure has its own canvas: this one's out of sight.
     if (window.BoxerAdventureView && window.BoxerAdventureView.active()) return;
+    if (TV.showing()) { clearEffects(); return; } // the TV has the picture
     const clock = now / 1000;
     chooseLayout();
     if (window.BoxerPerf && fighting()) window.BoxerPerf.frame(now);
@@ -5891,7 +5902,7 @@
   // scaled down to fit the platforms.
   const artDisplay = [{}, {}, {}, {}];
   window.BoxerArt = {
-    PALETTE, sound, send, show, listNames,
+    PALETTE, sound, send, show, listNames, isYou: (i, seat) => i === seat && !(onTv && onTv.shared()),
     // opts.size: a Jemini giant; opts.theme: 'usa' or 'india' (the hats).
     drawBoxer(target, i, f, t, clock, x, y, scale, opts = {}) {
       const savedCtx = ctx;
@@ -5920,6 +5931,7 @@
     },
   };
 
+  TV.listen(() => send({ t: 'tv' }));
   connect();
   requestAnimationFrame(frame);
 })();

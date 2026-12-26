@@ -1,0 +1,47 @@
+/* The TV screen (tv.html): the game's own screens, filling it, with nothing to
+   press. Sized by the screen's height, as a Chromecast may draw at 720p and
+   scale up, and kept just clear of the edges, which some TVs cut off. */
+body.tv { height: 100vh; min-height: 0; overflow: hidden; cursor: none; font-size: 2.6vh; }
+.tv #app { height: 100vh; min-height: 0; }
+.tv .screen { padding: 0; height: 100vh; }
+
+.tv #tv-home.active { flex-direction: column; text-align: center; }
+.tv #tv-home img { width: 34vh; height: 34vh; }
+.tv #tv-home h1 { font-size: 15vh; margin: 4vh 0 3vh; }
+.tv #tv-home p { font-size: 4.4vh; color: var(--muted); margin: 0; }
+
+.tv button, .tv .touch, .tv .hint, .tv .kb, .tv .castbutton, .tv .actions, .tv .share-row, .tv #venue-room, .tv #add-bot { display: none !important; }
+
+/* The picture. */
+.tv #fight.active, .tv #adventure.active { gap: 0; padding: 0; }
+.tv .stage { width: auto; max-width: none; }
+.tv .stage canvas { width: auto; height: 97vh; max-width: 98vw; border-radius: 0; box-shadow: none; }
+.tv .result, .tv .notice { width: 90vh; padding: 4vh; border-radius: 2vh; }
+.tv .result { max-height: 92vh; overflow: hidden; }
+.tv .result h2 { font-size: 8vh; margin-bottom: 2vh; }
+.tv .stats, .tv .board li { font-size: 2.7vh; }
+.tv .stats th, .tv .stats td { padding: .7vh 1.2vh; }
+.tv .adv-score { font-size: 4vh; margin-bottom: 1.5vh; }
+.tv #adv-board { max-width: 64vh; }
+.tv .board .who small { font-size: 2vh; }
+.tv .notice p { font-size: 4vh; margin: 0; }
+
+/* Waiting for friends: the code to join with, big enough for the room. */
+.tv #waiting .poster { max-width: 100vh; padding: 5vh 6vh; border-radius: 2vh; }
+.tv #waiting h2 { font-size: 7vh; }
+.tv .room-players { gap: 1vh; margin: 3vh 0 1vh; }
+.tv .room-players li { font-size: 3.2vh; padding: 1.2vh 2vh; gap: 1.5vh; }
+.tv .room-players li .swatch { width: 2.4vh; height: 2.4vh; }
+.tv .room-players li .tag { font-size: 2.4vh; }
+.tv .room-note { font-size: 2.6vh; }
+.tv .share p { font-size: 0; margin: 2vh 0 0; }
+.tv .share p::after { content: "Join at boxer.cheetahmoongames.com with this code:"; font-size: 3vh; }
+.tv .code { font-size: 12vh; line-height: 1.15; }
+.tv .spinner { width: 5vh; height: 5vh; margin: 2vh auto 0; }
+
+#tv-paused {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; padding: 2vh 6vh;
+  background: rgba(16, 21, 31, 0.94); border: 1px solid var(--line); border-radius: 2vh;
+  font: 400 11vh/1.2 var(--display); text-transform: uppercase;
+}
+#tv-paused[hidden] { display: none; }

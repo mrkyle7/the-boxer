@@ -123,6 +123,7 @@
     });
     return best;
   }
+  const isYou = (i) => art().isYou(i, me);
   const nameOf = (i) => (snap && snap.players[i] ? snap.players[i].name : names[i] || 'Boxer');
 
   function onEvent(e) {
@@ -511,7 +512,7 @@
     head.append(document.createElement('th'));
     ps.forEach((p, i) => {
       const th = document.createElement('th');
-      th.textContent = p.name + (i === me ? ' (you)' : '');
+      th.textContent = p.name + (isYou(i) ? ' (you)' : '');
       th.style.color = art().PALETTE[i].name;
       head.append(th);
     });
@@ -585,9 +586,10 @@
     const rank = $('adv-rank');
     rank.hidden = false;
     const board = msg.players > 1 ? `${msg.players}-player leaderboard` : 'solo leaderboard';
-    rank.textContent = msg.rank === 1 ? `You're top of the ${board}!`
-      : msg.rank ? `You're number ${msg.rank} on the ${board}!`
-        : `Not on the ${board} this time.`;
+    const you = isYou(me) ? `You're` : `${names[me]} is`;
+    rank.textContent = msg.rank === 1 ? `${you} top of the ${board}!`
+      : msg.rank ? `${you} number ${msg.rank} on the ${board}!`
+        : isYou(me) ? `Not on the ${board} this time.` : '';
     const list = $('adv-board');
     fillBoard(list, msg.top.slice(0, 5), msg.rank);
     list.hidden = false;
@@ -4803,7 +4805,7 @@
     ctx.fillStyle = pal.name;
     ctx.fillText(p.name, x, top);
     let above = top - 14;
-    if (i === me && snap.players.length > 1) {
+    if (isYou(i) && snap.players.length > 1) {
       ctx.fillStyle = pal.name;
       ctx.beginPath();
       ctx.moveTo(x - 6, top - 22);
@@ -4949,7 +4951,7 @@
       ctx.font = '15px Barlow, system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.fillStyle = pal[i].name;
-      ctx.fillText(p.name + (i === me && s.players.length > 1 ? ' (you)' : ''), x + 12, y + 18);
+      ctx.fillText(p.name + (isYou(i) && s.players.length > 1 ? ' (you)' : ''), x + 12, y + 18);
       if (p.out) {
         ctx.fillStyle = '#ff8a8a';
         ctx.fillText(p.left ? 'Left' : 'Out', x + 12, y + 38);
@@ -5074,6 +5076,11 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!isActive()) return;
+    if (window.BoxerCast.showing()) { // the TV has the picture
+      effects.length = texts.length = bursts.length = 0;
+      banner = null;
+      return;
+    }
     // While a big blow holds the picture, it's drawn from the news of that moment.
     const live = snap;
     const stopped = !!stopSnap && !!snap && performance.now() < stopUntil && snap.level === stopSnap.level && snap.players.length === stopSnap.players.length;
