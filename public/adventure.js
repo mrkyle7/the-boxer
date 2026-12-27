@@ -30,6 +30,8 @@
 
   // The team challenge in each level (coop.js).
   const Coop = typeof module !== 'undefined' && module.exports ? require('./coop.js') : root.BoxerCoop;
+  // The fighting game, for who counts as Luna.
+  const Fight = typeof module !== 'undefined' && module.exports ? require('./game.js') : root.BoxerGame;
 
   const TICK_RATE = 60;
   const VIEW_W = 1000;
@@ -44,6 +46,12 @@
   const COYOTE = 6; // ticks after running off a ledge you can still jump
   const JUMP_BUFFER = 8; // ticks a jump pressed just before landing is kept
   const ACTION_BUFFER = 8;
+  // Luna's helping hand over holes ("Luna and the holes" below).
+  const LEAP_NEAR = 90; // jump this close to a hole and it takes her over
+  const LEAP_LAND = 14; // how far onto the other side it puts her
+  const LEAP_FAST = 14; // needing to go faster than this, she gets a fresh jump instead
+  const LEDGE_DROP = 40; // ground this much higher than the far side is a ledge to leap off
+  const HOLE_REACH = 40; // this close to the edge, down climbs into a hole with a room in it
   const MAX_HP = 100;
   const LIVES_EACH = 3; // the team's pool: three per player
   const PLAYER_HW = 20;
@@ -383,6 +391,7 @@
     spawns.sort((a, b) => a.x - b.x);
     pickups.forEach((p, k) => { p.id = k; });
     const L = { ...info, solids, platforms, spawns, pickups, rocks, doors, rooms, pits, ways, trick, end: LEVEL_END, arenaX: LEVEL_END - VIEW_W };
+    L.holes = findHoles(L);
     for (const d of doors) d.y = surfaceBelow(L, d.x, -100);
     for (const r of rocks) r.y = surfaceBelow(L, r.x, -100);
     trick.y = surfaceBelow(L, trick.x, GROUND_Y - 1);
@@ -985,6 +994,17 @@
     return best;
   }
 
+  /** Every hole in a level: from x0 to x1, with the height of the ground each side. */
+  function findHoles(L) {
+    const holes = [];
+    let end = null;
+    for (const s of L.solids.filter((q) => q.x < LEVEL_END).sort((a, b) => a.x - b.x)) {
+      if (end !== null && s.x > end) holes.push({ x0: end, x1: s.x, y0: groundTop(L, end), y1: groundTop(L, s.x) });
+      end = Math.max(end === null ? -Infinity : end, s.x + s.w);
+    }
+    return holes;
+  }
+
   /** Is there something to stand on at x, no more than a step down from y? */
   function footing(L, x, y) {
     return surfaceBelow(L, x, y) <= y + 70;
@@ -1030,7 +1050,7 @@
 
   function makePlayer(name) {
     return {
-      name, x: 120, y: GROUND_Y, vx: 0, vy: 0, onGround: true,
+      name, luna: Fight.isLuna(name), leap: null, x: 120, y: GROUND_Y, vx: 0, vy: 0, onGround: true,
       facing: 1, state: 'idle', move: null, t: 0, hp: MAX_HP,
       invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, 
       held: { left: false, right: false, jump: false, block: false, down: false },
@@ -1290,6 +1310,7 @@
     // Swimming in a flood: jump any time, to swim up.
     const swimming = g.flood > 0 && !p.boat && p.y > WATER_Y + 20;
     const free = p.state === 'idle' || p.state === 'walk' || p.state === 'block';
+    let jumped = false;
     if (!frozen && p.jumpBuf > 0 && free && (p.onGround || p.coyote > 0 || swimming)) {
       if (h.down && p.onGround && onPlatform(L, p)) {
         p.dropping = 10; // down + jump: drop through the platform
@@ -1297,6 +1318,7 @@
         const jump = p.piece === 'knight' ? CHESS.knight.jump : 1;
         p.vy = JUMP_V * jump * (swimming && !p.onGround ? 0.6 : 1);
         g.events.push({ type: 'jump', i });
+        jumped = true;
       }
       if (p.state === 'block') setState(p, 'idle');
       p.onGround = false;
@@ -1333,13 +1355,17 @@
     }
     if (busy(p) && !p.car && !p.dash) p.vx = p.onGround ? 0 : p.vx;
 
+    if (p.luna) leapHoles(g, p, i, want, jumped);
+
     p.prevY = p.y;
     const grav = (g.flood > 0 && p.y > WATER_Y ? GRAVITY * 0.45 : GRAVITY) * (L.gravity || 1);
     p.vy = Math.min(g.flood > 0 && p.y > WATER_Y ? 5 : MAX_FALL, p.vy + grav);
     // Holes fill with water in a flood: you float back up and can swim over.
     if (g.flood > 0 && p.y > GROUND_Y + 30) p.vy = Math.min(p.vy, -2);
     if (p.dropping) p.dropping--;
+    const from = { x: p.x, y: p.y, onGround: p.onGround };
     if (p.surf > 0) stepSurf(g, p, i); else moveBody(L, p, PLAYER_HW, PLAYER_H);
+    if (p.luna) stopAtHole(g, p, from);
     if (p.onGround) {
       p.coyote = COYOTE;
       if (footing(L, p.x - PLAYER_HW, p.y) && footing(L, p.x + PLAYER_HW, p.y)) p.safeX = p.x;
@@ -1348,7 +1374,10 @@
     // Down at a door goes through it.
     const downPress = h.down && !p.downWas;
     p.downWas = h.down;
-    if (downPress && p.onGround && !frozen && g.phase === 'run') tryDoor(g, p, i);
+    if (downPress && p.onGround && !frozen && g.phase === 'run') {
+      tryDoor(g, p, i);
+      if (p.luna) climbIn(g, p, i);
+    }
     // Standing about doing nothing for a while...
     const still = p.onGround && p.state === 'idle' && !h.left && !h.right && !h.jump && !h.block && !h.down && !busy(p);
     p.idle = still ? (p.idle || 0) + 1 : 0;
@@ -1367,8 +1396,7 @@
     const pit = p.y > GROUND_Y + 60 && !g.inRoom && g.phase === 'run'
       && g.L.pits.find((q) => inPlay(g, q) && p.x >= q.x0 - PLAYER_HW && p.x <= q.x1 + PLAYER_HW);
     if (pit) {
-      const back = pit.x1 + 70;
-      enterRoom(g, { x: back, y: surfaceBelow(g.L, back, -100), room: roomOf(g, pit) }, i);
+      downPit(g, pit, i);
       return;
     }
     if (p.y > VIEW_H + 150) {
@@ -1383,6 +1411,110 @@
         p.x = respawnX(g, p);
       } else knockOut(g, p, i);
     }
+  }
+
+  /** Down a hole that's a way in, to its secret room. */
+  function downPit(g, pit, i) {
+    const back = pit.x1 + 70;
+    enterRoom(g, { x: back, y: surfaceBelow(g.L, back, -100), room: roomOf(g, pit) }, i);
+  }
+
+  // ---- Luna and the holes -----------------------------------------------------
+  //
+  // The player called Luna can't walk into a hole: she stops at the edge. A
+  // jump near one, however early or late, carries her over, and so does coming
+  // off anything high above one. Being hit in once she's near still counts,
+  // but not once she's on her way over.
+
+  /** Is a spot somewhere she could be: on the screen? */
+  const onScreen = (g, x) => x >= g.camX + PLAYER_HW + 4 && x <= g.camX + VIEW_W - PLAYER_HW - 4;
+
+  /** Where to land on the side of a hole that's this way. */
+  const sideOf = (q, dir) => (dir > 0 ? { x: q.x1 + LEAP_LAND, y: q.y1, dir } : { x: q.x0 - LEAP_LAND, y: q.y0, dir });
+
+  /** The hole she'd end up in if she carried on like this, if any. */
+  function holeBelow(g, p, want) {
+    const { L } = g;
+    const b = { x: p.x, y: p.y, vx: p.vx, vy: p.vy, dropping: p.dropping };
+    const speed = WALK * speedOf(g, p);
+    const grav = GRAVITY * (L.gravity || 1);
+    for (let k = 0; k < 240 && b.y < GROUND_Y + 40; k++) {
+      if (k) b.vx += Math.max(-AIR_ACCEL, Math.min(AIR_ACCEL, want * speed - b.vx));
+      b.vy = Math.min(MAX_FALL, b.vy + grav);
+      if (b.dropping) b.dropping--;
+      moveBody(L, b, PLAYER_HW, PLAYER_H);
+      if (b.onGround) return null;
+      b.x = Math.max(g.camX + PLAYER_HW + 4, Math.min(g.camX + VIEW_W - PLAYER_HW - 4, b.x));
+    }
+    return L.holes.find((q) => b.x > q.x0 - PLAYER_HW - 1 && b.x < q.x1 + PLAYER_HW + 1) || null;
+  }
+
+  /** Ticks until she comes down to this height, or 0 if she never gets up to it. */
+  function ticksDownTo(g, p, y) {
+    let at = p.y;
+    let { vy } = p;
+    for (let n = 1; n < 240; n++) {
+      const was = at;
+      vy = Math.min(MAX_FALL, vy + GRAVITY * (g.L.gravity || 1));
+      at += vy;
+      if (vy >= 0 && at >= y) return was <= y ? n : 0;
+    }
+    return 0;
+  }
+
+  /** In the air: if she's jumping a hole, or about to fall in one, over she goes. */
+  function leapHoles(g, p, i, want, jumped) {
+    if (p.onGround || g.flood > 0 || g.inRoom || p.car > 0 || p.surf > 0 || p.dash > 0) { p.leap = null; return; }
+    const hit = p.state === 'hitstun';
+    // She can turn back, and the screen can move on.
+    if (p.leap && ((!hit && want === -p.leap.dir) || !onScreen(g, p.leap.x))) p.leap = null;
+    if (!p.leap) {
+      if (hit) return;
+      const dir = want || (Math.abs(p.vx) > 0.5 ? Math.sign(p.vx) : p.facing);
+      const near = (q) => {
+        const edge = dir > 0 ? q.x0 : q.x1;
+        const gap = (edge - p.x) * dir;
+        return gap <= LEAP_NEAR && gap >= -PLAYER_HW && Math.abs(p.y - (dir > 0 ? q.y0 : q.y1)) < 1;
+      };
+      const hole = (jumped && g.L.holes.find(near)) || (p.y <= GROUND_Y + 1 && holeBelow(g, p, want));
+      if (!hole) return;
+      // Over it; or back, if the other side is off the screen (someone's behind).
+      p.leap = [sideOf(hole, dir), sideOf(hole, -dir)].find((to) => onScreen(g, to.x)) || null;
+      if (!p.leap) return;
+    }
+    const to = p.leap;
+    let n = ticksDownTo(g, p, to.y);
+    if (!n || (Math.abs(to.x - p.x) / n > LEAP_FAST && p.vy > -4)) {
+      p.vy = JUMP_V;
+      g.events.push({ type: 'jump', i });
+      n = ticksDownTo(g, p, to.y);
+    }
+    if (n) p.vx = (to.x - p.x) / n;
+  }
+
+  /** On the ground: she stops at the edge, unless it's a ledge to leap from. */
+  function stopAtHole(g, p, from) {
+    if (!from.onGround || g.flood > 0 || g.inRoom || p.car > 0 || p.surf > 0 || p.state === 'hitstun') return;
+    const dir = Math.sign(p.x - from.x);
+    if (!dir) return;
+    for (const q of g.L.holes) {
+      const [edge, top, far] = dir > 0 ? [q.x0, q.y0, q.y1] : [q.x1, q.y1, q.y0];
+      if ((p.x - edge) * dir <= 0 || (from.x - edge) * dir > PLAYER_HW || Math.abs(from.y - top) > 1) continue;
+      if (far - top >= LEDGE_DROP && onScreen(g, sideOf(q, dir).x)) return;
+      // Something at the same height to walk on to?
+      if (g.L.platforms.some((s) => Math.abs(s.y - top) < 1 && spans(s, p.x - PLAYER_HW, p.x + PLAYER_HW))) return;
+      Object.assign(p, { x: dir > 0 ? Math.max(edge, from.x) : Math.min(edge, from.x), y: from.y, vx: 0, vy: 0, onGround: true });
+      return;
+    }
+  }
+
+  /** She can't fall down a hole to find its secret room, so down at the edge climbs in. */
+  function climbIn(g, p, i) {
+    if (g.inRoom) return;
+    const pit = g.L.pits.find((q) => inPlay(g, q)
+      && ((Math.abs(p.x - q.x0) <= HOLE_REACH && Math.abs(p.y - groundTop(g.L, q.x0)) < 1)
+        || (Math.abs(p.x - q.x1) <= HOLE_REACH && Math.abs(p.y - groundTop(g.L, q.x1)) < 1)));
+    if (pit) downPit(g, pit, i);
   }
 
   function onPlatform(L, p) {
