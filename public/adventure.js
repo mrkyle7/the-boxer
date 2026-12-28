@@ -2473,6 +2473,7 @@
       facing: -1, state: c.kind === 'flyer' ? 'hover' : 'idle', t: (g.nextId * 37) % 60,
       hp: c.hp, maxHp: c.hp, hurt: 0, dead: false, ax: def.x, ay: y, cool: c.kind === 'flyer' ? 60 : 0, spiky: false, shelled: false,
       frozen: 0, asleep: 0, sticky: 0, shrunk: 0, confused: 0, cuddled: 0, burning: 0, poison: false,
+      slideAt: -1, slideX: 0, slidBy: -1, // see "Sliding at you, and holes"
     };
     g.enemies.push(e);
     return e;
@@ -2505,6 +2506,37 @@
     if (!footing(g.L, e.x + dir * (sizeOf(e).hw + 6), e.y)) dir = -dir;
     e.facing = dir;
     e.vx = speed * dir;
+  }
+
+  // ---- Sliding at you, and holes ----------------------------------------------
+  //
+  // Rollers and chargers slide at whoever's nearest. If there's a hole in
+  // between, they stop at its edge. If you were on their side of it when they
+  // went for you, they can't stop: get out of the way (jump over them, or over
+  // the hole) and in they go, and the points are yours.
+
+  /** Going for someone: remembers who, and where they were. */
+  function aimSlide(e, target, toward) {
+    e.facing = toward;
+    e.slideAt = target.i;
+    e.slideX = target.p.x;
+    e.slidBy = -1;
+  }
+
+  /** The hole it's about to slide into, if any. */
+  function holeAhead(g, e) {
+    const x = e.x + e.facing * (sizeOf(e).hw + 10);
+    if (footing(g.L, x, e.y)) return null;
+    return g.L.holes.find((q) => x > q.x0 && x < q.x1) || null;
+  }
+
+  /** Sliding: true if it has to stop for a hole. If it can't stop, whoever it was after gets the points. */
+  function stopsAtHole(g, e) {
+    const q = holeAhead(g, e);
+    if (!q) return false;
+    const lured = e.facing > 0 ? e.slideX <= q.x0 + PLAYER_HW : e.slideX >= q.x1 - PLAYER_HW;
+    if (lured) e.slidBy = e.slideAt;
+    return !lured;
   }
 
   /** Out of it: frozen, asleep, being cuddled, or floating in a flood. */
@@ -2611,7 +2643,7 @@
     } else if (c.kind === 'flyer') {
       stepFlyer(g, e, target);
     } else if (c.kind === 'roller') {
-      stepRoller(g, e, c, near, toward);
+      stepRoller(g, e, c, target, near, toward);
     } else if (c.kind === 'shooter') {
       stepShooter(g, e, c, near, toward, tdx);
     } else if (c.kind === 'boss') {
@@ -2649,7 +2681,12 @@
       }
       moveBody(g.L, e, s.hw, s.h, k);
       if (e.hitWall && c.kind === 'hopper') e.facing = -e.facing;
+      if (e.onGround && !['roll', 'uncurl', 'dash'].includes(e.state)) e.slidBy = -1; // stopped in time
       if (e.y > VIEW_H + 150) {
+        if (e.slidBy >= 0) {
+          countDown(g, e, e.slidBy, VIEW_H - 60);
+          dropHeart(g, e.slideX, groundTop(g.L, e.slideX) - 30);
+        }
         e.dead = true;
         e.gone = true;
         if (isBoss(e)) bossDown(g, e);
@@ -2665,13 +2702,13 @@
     }
   }
 
-  function stepRoller(g, e, c, near, toward) {
+  function stepRoller(g, e, c, target, near, toward) {
     if (e.state === 'idle' || e.state === 'walk') {
       e.spiky = false;
       e.shelled = false;
       if (e.state === 'idle') setE(e, 'walk');
       walker(g, e, 1.1, near ? toward : (e.facing || -1));
-      if (e.t >= 150 && near) { setE(e, 'curl'); e.facing = toward; }
+      if (e.t >= 150 && near) { setE(e, 'curl'); aimSlide(e, target, toward); }
     } else if (e.state === 'curl') {
       e.shelled = true;
       e.spiky = !!c.spikes;
@@ -2680,9 +2717,9 @@
     } else if (e.state === 'roll') {
       e.vx = e.facing * 6.5;
       if (e.hitWall) { e.facing = -e.facing; e.vx = e.facing * 6.5; }
-      if (e.t >= 100) setE(e, 'uncurl');
+      if (stopsAtHole(g, e)) { e.vx = 0; setE(e, 'uncurl'); } else if (e.t >= 100) setE(e, 'uncurl');
     } else if (e.state === 'uncurl') {
-      e.vx *= 0.8;
+      e.vx = stopsAtHole(g, e) ? 0 : e.vx * 0.8;
       if (e.t >= 20) { e.spiky = false; e.shelled = false; }
       if (e.t >= 40) setE(e, 'walk');
     }
@@ -2763,7 +2800,8 @@
   /**
    * A charger (scorpion, robot): walks about; when you're level with it and
    * not too far, it rears up (the warning), then dashes at you till it runs
-   * out of puff, hits a wall or comes to an edge, and has to get its breath back.
+   * out of puff, hits a wall or comes to an edge, and has to get its breath back
+   * (it can't always stop at a hole: see "Sliding at you, and holes").
    */
   function stepCharger(g, e, c, target, near, toward, tdx) {
     if (e.state === 'idle' || e.state === 'walk') {
@@ -2772,7 +2810,7 @@
       const level = target && Math.abs(target.p.y - e.y) < 60;
       if (near && level && Math.abs(tdx) < 340 && e.t > 90) {
         setE(e, 'rear');
-        e.facing = toward;
+        aimSlide(e, target, toward);
         g.events.push({ type: 'rear', x: e.x, kind: e.type });
       }
     } else if (e.state === 'rear') {
@@ -2780,7 +2818,7 @@
       if (e.t >= 34) setE(e, 'dash');
     } else if (e.state === 'dash') {
       e.vx = e.facing * 7.5;
-      const edge = !footing(g.L, e.x + e.facing * (sizeOf(e).hw + 10), e.y);
+      const edge = holeAhead(g, e) ? stopsAtHole(g, e) : !footing(g.L, e.x + e.facing * (sizeOf(e).hw + 10), e.y);
       if (edge || e.hitWall || e.t >= 70) { e.vx = 0; setE(e, 'puff'); }
     } else if (e.state === 'puff') {
       e.vx *= 0.8;
@@ -3218,18 +3256,28 @@
       e.dead = true;
       e.state = 'dead';
       e.t = 0;
-      g.score += CREATURES[e.type].score;
-      if (p) { p.stats.kos++; p.stats.score += CREATURES[e.type].score; }
-      g.events.push({ type: 'down', x: e.x, y: e.y, kind: e.type, score: CREATURES[e.type].score });
+      countDown(g, e, byIndex, e.y);
       if (boss) bossDown(g, e);
       else {
         e.vy = -7;
         e.vx = (dir || 1) * 3;
-        if (++g.kills % DROP_EVERY === 0) {
-          g.extra.push({ id: `d${g.nextId++}`, type: 'heart', x: e.x, y: Math.min(e.y - 20, GROUND_Y - 30) });
-        }
+        dropHeart(g, e.x, Math.min(e.y - 20, GROUND_Y - 30));
       }
     }
+  }
+
+  /** A creature's down: the points for it. `y` is where to show them. */
+  function countDown(g, e, byIndex, y) {
+    const { score } = CREATURES[e.type];
+    const p = g.players[byIndex];
+    g.score += score;
+    if (p) { p.stats.kos++; p.stats.score += score; }
+    g.events.push({ type: 'down', x: e.x, y, kind: e.type, score });
+  }
+
+  /** Every so many creatures down, a heart. */
+  function dropHeart(g, x, y) {
+    if (++g.kills % DROP_EVERY === 0) g.extra.push({ id: `d${g.nextId++}`, type: 'heart', x, y });
   }
 
   function bossDown(g, e) {
