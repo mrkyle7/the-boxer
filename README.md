@@ -72,7 +72,7 @@ Bosses don't stand for button-mashing. Land too many hits too quickly and a boss
 
 Anything that falls from above hangs at the top of the screen, shaking, for a moment first, so you can get out from under it.
 
-Jump on most creatures' heads to squash them (hold jump to bounce higher). Anything spiky hurts to land on, and nothing gets through a shell. Grab coins for points and hearts for health. Every sixth creature down drops a heart, and each level has a 1UP hidden up high. The team shares a pool of lives, three each: fall down a hole or run out of health and you lose one, and drop back in a moment later. Lose the last and you're out; when everyone's out it's game over.
+Jump on most creatures' heads to squash them (hold jump to bounce higher). Anything spiky hurts to land on, and nothing gets through a shell. Creatures that roll, slide or dash at you stop at a hole that's between you, but if you're on their side of it, get out of the way and they go straight in, with the points going to you. Grab coins for points and hearts for health. Every sixth creature down drops a heart, and each level has a 1UP hidden up high. The team shares a pool of lives, three each: fall down a hole or run out of health and you lose one, and drop back in a moment later. Lose the last and you're out; when everyone's out it's game over.
 
 | Key | Action |
 | --- | --- |
