@@ -1055,7 +1055,7 @@
       invuln: 0, coyote: 0, jumpBuf: 0, act: null, actBuf: 0, 
       held: { left: false, right: false, jump: false, block: false, down: false },
       hits: [], out: false, left: false, fell: false,
-      typed: '', typing: '', superUsed: false, invincible: 0,
+      typed: '', typing: '', typedAgo: 0, superUsed: false, invincible: 0,
       hitBy: -1, hitAt: 0, // Rivals: who hit them last, and when
       stats: { kos: 0, coins: 0, damage: 0, falls: 0, codes: 0, score: 0, rivalKos: 0 }, // score: their own share of the team's
       ...noPowers(),
@@ -1198,6 +1198,7 @@
     if (!p) return;
     // Pressing jump means it's held, even if the 'input' saying so is late.
     if (a === 'jump') { p.jumpBuf = JUMP_BUFFER; p.held.jump = true; return; }
+    if (spelling(p)) return; // Luna's busy spelling
     if (a === 'punch' || a === 'kick') { p.act = a; p.actBuf = ACTION_BUFFER; }
   }
 
@@ -1212,6 +1213,7 @@
     const k = String(key || '').toLowerCase();
     if (!/^[a-z]$/.test(k)) return;
     p.typed = (p.typed + k).slice(-CODE_MAX);
+    p.typedAgo = 0;
     const secret = LEVEL_CODES[g.L.theme].word;
     const done = [...Object.keys(CODES), secret].find((c) => p.typed.endsWith(c));
     if (done) {
@@ -1276,9 +1278,18 @@
     return !!m.safe && p.t >= m.safe[0] && p.t < m.safe[1];
   }
 
-  /** Out of harm's way: mid-flip, in a car, invincible, a king. */
+  /**
+   * The player called Luna, spelling out a code, as in the ring: two letters
+   * in, nothing can touch her until she finishes it, gets a letter wrong, or
+   * stops typing for a moment. She can jump, but not punch or kick.
+   */
+  function spelling(p) {
+    return p.luna && p.typing.length >= 2 && p.typedAgo < Fight.LUNA_SPELL_GAP;
+  }
+
+  /** Out of harm's way: mid-flip, in a car, invincible, a king, Luna spelling. */
   function shielded(p) {
-    return p.invincible > 0 || p.car > 0 || p.surf > 0 || p.piece === 'king' || flying(p);
+    return p.invincible > 0 || spelling(p) || p.car > 0 || p.surf > 0 || p.piece === 'king' || flying(p);
   }
 
   function stepPlayer(g, p, i) {
@@ -1290,6 +1301,7 @@
     }
     tickPowers(g, p, i);
     if (p.invuln > 0) p.invuln--;
+    p.typedAgo++;
     if (p.jumpBuf > 0) p.jumpBuf--;
     if (p.actBuf > 0) p.actBuf--; else p.act = null;
     if (p.coyote > 0) p.coyote--;
@@ -1403,8 +1415,8 @@
       // Down a hole.
       p.fell = true;
       p.stats.falls++;
-      if (p.invincible > 0) {
-        // Invincible: just pops back up out of it.
+      if (p.invincible > 0 || spelling(p)) {
+        // Invincible (or Luna spelling): just pops back up out of it.
         p.fell = false;
         p.y = -40;
         p.vy = 0;
@@ -3415,7 +3427,7 @@
         if (e.shrunk > 0) damage = Math.ceil(damage / 2);
         if (p.spiky > 0) {
           // Daniel's spikes: it gets most of it back.
-          if (p.invuln > 0) continue;
+          if (p.invuln > 0 || spelling(p)) continue;
           hurtEnemy(g, e, Math.ceil(damage * (1 - SPIKY_KEEP)), -dir, 8, i, true);
           damage = Math.ceil(damage * SPIKY_KEEP);
         }
@@ -3730,6 +3742,7 @@
         typing: p.typing, giant: p.giant, invisible: p.invisible, turbo: p.turbo, shoes: p.shoes, spiky: p.spiky,
         vampire: p.vampire, lion: p.lion, sword: p.sword, piece: p.piece, chess: p.chess, dragon: p.dragon,
         love: p.love, hug: p.hugging > 0, moustache: p.moustache, nap: p.nap, invincible: p.invincible,
+        ...(spelling(p) ? { spelling: true } : {}),
         gold: !!p.gold, dash: p.dash, dashKind: p.dashKind, car: p.car, clown: p.clown, piano: p.piano, boat: p.boat, swim: p.swim,
         swarm: p.swarm, stingAt: p.swarm > 0 ? p.stingAt : null, pumpkin: p.pumpkin, mirage: p.mirage, surf: p.surf,
         stats: p.stats,
