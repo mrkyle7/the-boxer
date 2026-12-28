@@ -4805,7 +4805,7 @@
       state, move: p.move, facing: p.facing, aim: p.onGround ? 'body' : 'head', x, hitHeight: 'head', noShadow: true,
       // How the cheat codes make you look (drawn by client.js).
       gold: p.gold, vampire: p.vampire, lion: p.lion, sword: p.sword, piece: p.piece, chess: p.chess, dragon: p.dragon,
-      shoes: p.shoes, love: p.love, hug: p.hug, moustache: p.moustache, nap: p.nap, invincible: p.invincible,
+      shoes: p.shoes, love: p.love, hug: p.hug, moustache: p.moustache, nap: p.nap, invincible: p.invincible, spelling: p.spelling,
       invisible: p.invisible, turbo: p.turbo, rugby: p.dash > 0 && p.dashKind === 'rugby', charge: p.dash > 0 && p.dashKind === 'charge',
     };
     const drawT = state === 'attack' ? poseTicks(p.move, t) : t;
