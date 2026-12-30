@@ -28,3 +28,10 @@ test('every page loads the break reminders', () => {
     assert.match(text, /<script src="https:\/\/cheetahmoongames\.com\/break\.js" defer><\/script>/, `${path.basename(page)} doesn't load break.js`);
   }
 });
+
+// It's a live game, so players who turn it on see a small countdown to their
+// next break in the top right corner (drawn by break.js).
+test('the game page says it is live', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.match(text, /<meta name="cheetahmoon-game" content="live">/);
+});
