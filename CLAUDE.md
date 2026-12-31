@@ -7,6 +7,7 @@
 Because it's live, the game must also:
 - **pause when a reminder comes up:** it listens for `cheetahmoon:pause` on `window` and pauses (and stays paused until the player resumes; `cheetahmoon:resume` says the pop-up has gone);
 - **never get a reminder mid-level:** it calls `CheetahMoon.breaks.busy(true)` when a level, round, race or battle starts and `busy(false)` when it ends, so reminders come between them. Guard the calls (`window.CheetahMoon && CheetahMoon.breaks && ...`): the game can load before break.js.
+- **say it's live:** its page has `<meta name="cheetahmoon-game" content="live">` beside the break.js tag, so players who turn it on in their break settings see a small countdown to their next break in the top right corner (break.js draws it, just below anything of the game's already there; `:root { --cheetahmoon-clock-top: …; }` places it instead).
 Keep both as the game changes.
 
 ## The Cheetah Moon
